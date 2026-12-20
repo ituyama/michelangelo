@@ -944,6 +944,223 @@
     let veinIdx = null, REF = null;
     let baseCrotch = 9; for (let i = 0; i < nB; i++) if (Math.abs(model.base[i * 3]) < 0.06 && model.base[i * 3 + 1] < baseCrotch) baseCrotch = model.base[i * 3 + 1];
     const wallV = []; for (let i = 0; i < nB; i++) if (!model.flag[i] && model.base[i * 3 + 2] > 0.2 && model.base[i * 3 + 1] > 1.5 && model.base[i * 3 + 1] < 4.5) wallV.push(i);
+    // ---- swimwear: real cloth, not paint. The cut is drawn once on the reference body (dm; nipples at +-1.06, 3.36,
+    // under-bust 2.9, crotch -0.92) so it rides every morph and pose; each build then lays it on the body as it stands:
+    //   panels  the skin under the pattern, clipped at its outline, lifted by the cloth's thickness and pulled taut, so it
+    //           spans hollows and tents over a nipple instead of following every bump. A closed shell: nothing shows through.
+    //   strings centre lines traced round the body, pulled tight the same way, swept into tubes.
+    //   flesh   gives way under a string: a groove with a slight swell beside it, deeper on a softer body.
+    // kind 1 = micro, 2 = regular.
+    const WEAR = {};
+    function wearTopo(kind) {
+      if (WEAR[kind]) return WEAR[kind];
+      const big = kind === 2, r = REF.ref, rn = REF.refN, N = nAll;
+      const cx = 1.06, cy = 3.36, ht = big ? 0.95 : 0.5, hb = big ? 0.52 : 0.32, wb = big ? 0.74 : 0.4, yu = 2.9, yt = cy - hb;
+      const A = [cx - 0.14, cy + ht], B = [cx + wb, yt], C = [cx - wb, yt];
+      const yc = -0.92, fTop = big ? 0.3 : -0.08, fW = big ? 1.0 : 0.5, bTop = big ? 0.55 : 0.5, bW = big ? 1.25 : 0.3, wBot = big ? 0.2 : 0.13, yHip = big ? 0.52 : 0.62;
+      const edge = (x, y, a, b) => { const ex = b[0] - a[0], ey = b[1] - a[1]; return ((x - a[0]) * ey - (y - a[1]) * ex) / Math.hypot(ex, ey); };
+      const strapX = (y) => y < 4.88 ? A[0] + (0.66 - A[0]) * (y - A[1]) / (4.88 - A[1]) : 0.66 + (0.5 - 0.66) * (y - 4.88) / (5.32 - 4.88);
+      // per vertex: the panel pattern (signed distance), each string's level function with the region it lives in, and the distance to the nearest string
+      const Pf = new Float32Array(N).fill(-1), S = new Float32Array(N).fill(9), NS = 6, F = [], R = [];
+      for (let k = 0; k < NS; k++) { F.push(new Float32Array(N)); R.push(new Uint8Array(N)); }
+      for (let i = 0; i < N; i++) {
+        const sx = r[i * 3], x = Math.abs(sx), y = r[i * 3 + 1], z = r[i * 3 + 2], ny = rn[i * 3 + 1], nz = rn[i * 3 + 2];
+        const lvl = Math.max(0.35, Math.sqrt(Math.max(0, 1 - ny * ny))); // a level line is closer, along the surface, where the surface lies flat
+        const put = (k, f, d) => { F[k][i] = f; R[k][i] = 1; if (d < S[i]) S[i] = d; };
+        if (y > 2.3 && y < 6) {
+          const front = z > 0.3 && (nz > -0.15 || (x - cx) * (x - cx) + (y - cy) * (y - cy) < 0.09); // a nipple's own wall can face backwards: it is still the front
+          if (front && y < 4.6) Pf[i] = Math.min(edge(x, y, A, B), edge(x, y, B, C), edge(x, y, C, A));
+          if (y < 3.7) { const d = y - (yu + (yt - yu) * sstep(0.35, 1.05, z)); put(0, d, Math.abs(d) / lvl); } // band round the chest: under the bust at the back and sides, up to the cups in front
+          if (front && y > A[1] - 0.08 && y < 5.36 && x > 0.2) { const d = x - strapX(Math.min(y, 5.32)); put(sx > 0 ? 1 : 2, d, Math.abs(d)); }   // straps to the neck
+          if (y > 5.0 && x < 0.9 && nz < 0.45) { const d = y - 5.32; put(3, d, Math.abs(d) / lvl); }                                             // tie behind the neck
+        } else if (y < 1.1 && y > -1.04) {
+          const front = z > 0.3, top = front ? fTop : bTop, wt = front ? fW : bW;
+          const hw = wBot + (wt - wBot) * Math.min(1, Math.max(0, (y - yc) / (top - yc)));
+          Pf[i] = Math.min(hw - x, (top - y) / lvl);
+          if (x > wt * 0.86 && y > -0.5) { const d = y - (top + (yHip - top) * sstep(wt * 0.8, 1.45, x)); put(sx > 0 ? 4 : 5, d, Math.abs(d) / lvl); }     // strings to the hips
+        }
+      }
+      // panels: the body's triangles clipped at the pattern's outline
+      const key = (i, j) => i < j ? i * N + j : j * N + i;
+      const clip = (() => {
+        const ids = new Map(), ea = [], eb = [], et = [], T2 = [];
+        const vid = (i, j, t) => { const k = key(i, j); let v = ids.get(k); if (v === undefined) { v = ea.length; ids.set(k, v); if (i < j) { ea.push(i); eb.push(j); et.push(t); } else { ea.push(j); eb.push(i); et.push(1 - t); } } return v; };
+        const poly = [];
+        for (let f = 0; f < tris.length; f += 3) {
+          if (tmask[f / 3]) continue;
+          const v = [tris[f], tris[f + 1], tris[f + 2]]; if (v[0] >= N || v[1] >= N || v[2] >= N) continue;
+          const a = Pf[v[0]] > 0, b = Pf[v[1]] > 0, c = Pf[v[2]] > 0; if (!a && !b && !c) continue;
+          poly.length = 0;
+          for (let k = 0; k < 3; k++) { const p = v[k], q = v[(k + 1) % 3], pi = Pf[p] > 0, qi = Pf[q] > 0; if (pi) poly.push(vid(p, p, 0)); if (pi !== qi) poly.push(vid(p, q, Pf[p] / (Pf[p] - Pf[q]))); }
+          for (let k = 1; k + 1 < poly.length; k++) if (poly[0] !== poly[k] && poly[k] !== poly[k + 1] && poly[0] !== poly[k + 1]) T2.push(poly[0], poly[k], poly[k + 1]);
+        }
+        const n = ea.length, cnt = new Map();
+        for (let f = 0; f < T2.length; f += 3) for (let k = 0; k < 3; k++) { const a = T2[f + k], b = T2[f + (k + 1) % 3], kk = a < b ? a * n + b : b * n + a; cnt.set(kk, (cnt.get(kk) || 0) + 1); }
+        const rim = [], onRim = new Uint8Array(n), nb = Array.from({ length: n }, () => []);
+        for (let f = 0; f < T2.length; f += 3) for (let k = 0; k < 3; k++) { const a = T2[f + k], b = T2[f + (k + 1) % 3]; nb[a].push(b); nb[b].push(a); if (cnt.get(a < b ? a * n + b : b * n + a) === 1) { rim.push(a, b); onRim[a] = onRim[b] = 1; } }
+        return { n, ea: Uint32Array.from(ea), eb: Uint32Array.from(eb), et: Float32Array.from(et), tris: Uint32Array.from(T2), rim: Uint32Array.from(rim), onRim, nb: nb.map((l) => Uint32Array.from(new Set(l))) };
+      })();
+      // strings: where each level function crosses zero, joined end to end into lines
+      const chains = [];
+      for (let k = 0; k < NS; k++) {
+        const Fk = F[k], Rk = R[k], ids = new Map(), ea = [], eb = [], et = [], link = [];
+        const vid = (i, j) => { const kk = key(i, j); let v = ids.get(kk); if (v === undefined) { v = ea.length; ids.set(kk, v); const a = Math.min(i, j), b = Math.max(i, j); ea.push(a); eb.push(b); et.push(Fk[a] / (Fk[a] - Fk[b])); link.push([]); } return v; };
+        for (let f = 0; f < tris.length; f += 3) {
+          if (tmask[f / 3]) continue;
+          const v0 = tris[f], v1 = tris[f + 1], v2 = tris[f + 2]; if (v0 >= N || v1 >= N || v2 >= N || !Rk[v0] || !Rk[v1] || !Rk[v2]) continue;
+          const s0 = Fk[v0] > 0, s1 = Fk[v1] > 0, s2 = Fk[v2] > 0; if (s0 === s1 && s1 === s2) continue;
+          const c = []; if (s0 !== s1) c.push(vid(v0, v1)); if (s1 !== s2) c.push(vid(v1, v2)); if (s2 !== s0) c.push(vid(v2, v0));
+          if (c.length === 2 && c[0] !== c[1]) { link[c[0]].push(c[1]); link[c[1]].push(c[0]); }
+        }
+        const used = new Uint8Array(ea.length);
+        const walk = (start) => { const line = [start]; used[start] = 1; let cur = start; for (;;) { const nx = link[cur].find((q) => !used[q]); if (nx === undefined) break; used[nx] = 1; line.push(nx); cur = nx; } return line; };
+        const lines = [];
+        for (let v = 0; v < ea.length; v++) if (!used[v] && link[v].length === 1) lines.push([walk(v), false]);
+        for (let v = 0; v < ea.length; v++) if (!used[v] && link[v].length === 2) { const l = walk(v); lines.push([l, link[l[l.length - 1]].includes(l[0]) && l.length > 2]); }
+        for (const [line, closed] of lines) {
+          // thin the line out to a point every 2 mm or so (on the reference body)
+          const refAt = (v) => { const a = ea[v] * 3, b = eb[v] * 3, t = et[v]; return [r[a] + (r[b] - r[a]) * t, r[a + 1] + (r[b + 1] - r[a + 1]) * t, r[a + 2] + (r[b + 2] - r[a + 2]) * t]; };
+          const keep = []; let last = null, len = 0;
+          for (const v of line) { const q = refAt(v); if (last) { const d = Math.hypot(q[0] - last[0], q[1] - last[1], q[2] - last[2]); if (d < 0.02 && v !== line[line.length - 1]) continue; len += d; } keep.push(v); last = q; }
+          if (keep.length < 6 || len < 0.25) continue;
+          chains.push({ closed, ea: Uint32Array.from(keep, (v) => ea[v]), eb: Uint32Array.from(keep, (v) => eb[v]), et: Float32Array.from(keep, (v) => et[v]) });
+        }
+      }
+      return (WEAR[kind] = { big, S, Pf, clip, chains });
+    }
+    function wearCarve(W, all, nrm, P, relief, baseN) { // flesh gives way under a taut string, and a nipple is pressed down by the cloth over it
+      const dig = 0.01 + 0.03 * Math.min(1, Math.max(0, P.weight)), S = W.S, Pf = W.Pf, SQ = 0.4;
+      if (relief) for (let i = 0; i < nAll; i++) {
+        const k = SQ * sstep(0, 0.06, Pf[i]); if (!k) continue; const o = i * 3;
+        for (let d = 0; d < 3; d++) { all[o + d] -= relief[o + d] * k; relief[o + d] *= 1 - k; }
+      }
+      for (let i = 0; i < nAll; i++) {
+        const d = S[i]; if (d > 0.25) continue;
+        const a = d / 0.04, b = (d - 0.095) / 0.04, h = dig * (-Math.exp(-a * a) + 0.28 * Math.exp(-b * b));
+        all[i * 3] += nrm[i * 3] * h; all[i * 3 + 1] += nrm[i * 3 + 1] * h; all[i * 3 + 2] += nrm[i * 3 + 2] * h;
+      }
+    }
+    function wearBuild(W, all, nrm, relief, baseN) {
+      const pos = [], out = [];
+      const at = (ea, eb, et, k, S3, N3) => { // a point on a body edge, with the body's normal there
+        const a = ea[k] * 3, b = eb[k] * 3, t = et[k];
+        S3[0] = all[a] + (all[b] - all[a]) * t; S3[1] = all[a + 1] + (all[b + 1] - all[a + 1]) * t; S3[2] = all[a + 2] + (all[b + 2] - all[a + 2]) * t;
+        let nx = nrm[a] + (nrm[b] - nrm[a]) * t, ny = nrm[a + 1] + (nrm[b + 1] - nrm[a + 1]) * t, nz = nrm[a + 2] + (nrm[b + 2] - nrm[a + 2]) * t; const l = Math.hypot(nx, ny, nz) || 1;
+        N3[0] = nx / l; N3[1] = ny / l; N3[2] = nz / l;
+      };
+      const s3 = [0, 0, 0], n3 = [0, 0, 0];
+      { // panels. Each point stays on the line through its place on the skin; tension averages it toward its neighbours,
+        // and the body underneath stops it from sinking below the cloth's own thickness.
+        const c = W.clip, n = c.n, th = 0.012, sk = new Float32Array(n * 3), nn = new Float32Array(n * 3), x = new Float32Array(n * 3), y = new Float32Array(n * 3);
+        const bump = new Float32Array(n), floorH = new Float32Array(n).fill(th);
+        for (let k = 0; k < n; k++) { // sk: the smooth skin under this point; nn: its normal; bump: how far the real skin stands off it
+          at(c.ea, c.eb, c.et, k, s3, n3);
+          const a = c.ea[k] * 3, b = c.eb[k] * 3, t = c.et[k];
+          let nx = baseN[a] + (baseN[b] - baseN[a]) * t, ny = baseN[a + 1] + (baseN[b + 1] - baseN[a + 1]) * t, nz = baseN[a + 2] + (baseN[b + 2] - baseN[a + 2]) * t; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+          const rx = relief ? relief[a] + (relief[b] - relief[a]) * t : 0, ry = relief ? relief[a + 1] + (relief[b + 1] - relief[a + 1]) * t : 0, rz = relief ? relief[a + 2] + (relief[b + 2] - relief[a + 2]) * t : 0;
+          sk[k * 3] = s3[0] - rx; sk[k * 3 + 1] = s3[1] - ry; sk[k * 3 + 2] = s3[2] - rz; nn[k * 3] = nx; nn[k * 3 + 1] = ny; nn[k * 3 + 2] = nz;
+          bump[k] = rx * nx + ry * ny + rz * nz;
+        }
+        // The cloth is a sheet with tension and some stiffness, lowered onto the body from outside. Each point travels along
+        // the line through its place on the smooth skin and stops where the real skin (nipple, ridges, sideways bulges) is in the way.
+        const hgt = new Float32Array(n), d2 = new Float32Array(n);
+        { // 1. where each line meets the body: the highest real skin point within a millimetre of the line
+          const RS2 = 0.014 * 0.014, G = 0.03, grid = new Map(), ob = [], key3 = (i, j, l) => ((i + 2048) * 4096 + (j + 2048)) * 4096 + (l + 2048); let far = 0;
+          if (relief) for (let k = 0; k < n; k++) {
+            const a = c.ea[k] * 3, b = c.eb[k] * 3, t = c.et[k], rx = relief[a] + (relief[b] - relief[a]) * t, ry = relief[a + 1] + (relief[b + 1] - relief[a + 1]) * t, rz = relief[a + 2] + (relief[b + 2] - relief[a + 2]) * t, r2 = rx * rx + ry * ry + rz * rz;
+            if (r2 < 1e-6) continue; if (r2 > far) far = r2;
+            const X = sk[k * 3] + rx, Y = sk[k * 3 + 1] + ry, Z = sk[k * 3 + 2] + rz, q = key3(Math.floor(X / G), Math.floor(Y / G), Math.floor(Z / G));
+            let l = grid.get(q); if (!l) grid.set(q, l = []); l.push(ob.length); ob.push(X, Y, Z);
+          }
+          far = Math.sqrt(far) + G;
+          const near = new Uint8Array(n); // only lines that pass close to some relief need the search
+          if (ob.length) { const cg = new Set(); for (let o = 0; o < ob.length; o += 3) cg.add(key3(Math.floor(ob[o] / 0.3), Math.floor(ob[o + 1] / 0.3), Math.floor(ob[o + 2] / 0.3)));
+            for (let k = 0; k < n; k++) { const i = Math.floor(sk[k * 3] / 0.3), j = Math.floor(sk[k * 3 + 1] / 0.3), l = Math.floor(sk[k * 3 + 2] / 0.3); out: for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) if (cg.has(key3(i + a, j + b, l + d))) { near[k] = 1; break out; } } }
+          if (ob.length) for (let k = 0; k < n; k++) {
+            if (!near[k]) continue;
+            const px = sk[k * 3], py = sk[k * 3 + 1], pz = sk[k * 3 + 2], nx = nn[k * 3], ny = nn[k * 3 + 1], nz = nn[k * 3 + 2]; let e = 0;
+            for (let hh = 0; hh < far; hh += G) { // walk out along the line through the cells it crosses
+              const qx = px + nx * hh, qy = py + ny * hh, qz = pz + nz * hh, cx = Math.floor(qx / G), cy = Math.floor(qy / G), cz = Math.floor(qz / G);
+              for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let l = -1; l <= 1; l++) {
+                const L = grid.get(key3(cx + i, cy + j, cz + l)); if (!L) continue;
+                for (let q = 0; q < L.length; q++) { const o = L[q], dx = ob[o] - px, dy = ob[o + 1] - py, dz = ob[o + 2] - pz, h = dx * nx + dy * ny + dz * nz; if (h > e && dx * dx + dy * dy + dz * dz - h * h < RS2) e = h; }
+              }
+            }
+            floorH[k] = th + e;
+          }
+        }
+        for (let k = 0; k < n; k++) { const nbk = c.nb[k], o = k * 3; let q = 0; for (let j = 0; j < nbk.length; j++) { const m = nbk[j] * 3, dx = sk[m] - sk[o], dy = sk[m + 1] - sk[o + 1], dz = sk[m + 2] - sk[o + 2]; q += dx * dx + dy * dy + dz * dz; } d2[k] = nbk.length ? q / nbk.length : 0; }
+        { // 2. start above everything: stiffness limits how steeply the sheet can leave a point it rests on
+          const SL = 0.7; hgt.set(floorH);
+          for (let sw = 0; sw < 8; sw++) for (let u = 0; u < n; u++) {
+            const k = sw & 1 ? n - 1 - u : u; if (c.onRim[k]) continue; const nbk = c.nb[k], o = k * 3; let h = hgt[k];
+            for (let j = 0; j < nbk.length; j++) { const m = nbk[j], q = m * 3, dx = sk[q] - sk[o], dy = sk[q + 1] - sk[o + 1], dz = sk[q + 2] - sk[o + 2], v = hgt[m] - SL * Math.sqrt(dx * dx + dy * dy + dz * dz); if (v > h) h = v; }
+            hgt[k] = h;
+          }
+        }
+        { // 3. let it down: tension pulls each point toward its neighbours, the ties pull the sheet onto the body, the body stops it
+          const PR = 2.5, OM = 1.5;
+          for (let it = 0; it < 220; it++) for (let u = 0; u < n; u++) {
+            const k = it & 1 ? n - 1 - u : u; if (c.onRim[k]) continue; const nbk = c.nb[k], L = nbk.length; if (!L) continue; const o = k * 3; let ax = 0, ay = 0, az = 0;
+            for (let j = 0; j < L; j++) { const m = nbk[j], q = m * 3, h = hgt[m]; ax += sk[q] + nn[q] * h; ay += sk[q + 1] + nn[q + 1] * h; az += sk[q + 2] + nn[q + 2] * h; }
+            const hm = (ax / L - sk[o]) * nn[o] + (ay / L - sk[o + 1]) * nn[o + 1] + (az / L - sk[o + 2]) * nn[o + 2] - PR * d2[k];
+            const h = hgt[k] + OM * (hm - hgt[k]); hgt[k] = h < floorH[k] ? floorH[k] : h > 0.25 ? 0.25 : h;
+          }
+          for (let it = 0; it < 12; it++) for (let u = 0; u < n; u++) { // stiffness: no sharp inward crease where the sheet lands or bridges
+            const k = it & 1 ? n - 1 - u : u; if (c.onRim[k]) continue; const nbk = c.nb[k], L = nbk.length; if (!L) continue; const o = k * 3; let ax = 0, ay = 0, az = 0;
+            for (let j = 0; j < L; j++) { const m = nbk[j], q = m * 3, h = hgt[m]; ax += sk[q] + nn[q] * h; ay += sk[q + 1] + nn[q + 1] * h; az += sk[q + 2] + nn[q + 2] * h; }
+            const hm = (ax / L - sk[o]) * nn[o] + (ay / L - sk[o + 1]) * nn[o + 1] + (az / L - sk[o + 2]) * nn[o + 2]; if (hm > hgt[k]) hgt[k] = Math.min(0.25, hm);
+          }
+        }
+        for (let k = 0; k < n * 3; k++) x[k] = sk[k] + nn[k] * hgt[(k / 3) | 0];
+        { // Poke-through check: any skin point still at or above the sheet is tucked just under it (the cloth compresses it).
+          const G = 0.02, grid = new Map(), key3 = (i, j, l) => ((i + 2048) * 4096 + (j + 2048)) * 4096 + (l + 2048), GAP = 0.005;
+          for (let k = 0; k < n; k++) if (floorH[k] > th + 1e-4 || hgt[k] > th + 1e-4) { const q = key3(Math.floor(x[k * 3] / G), Math.floor(x[k * 3 + 1] / G), Math.floor(x[k * 3 + 2] / G)); let l = grid.get(q); if (!l) grid.set(q, l = []); l.push(k); }
+          if (relief && grid.size) for (let pass = 0; pass < 2; pass++) for (let k = 0; k < n; k++) {
+            if (c.ea[k] !== c.eb[k] && c.et[k] !== 0) continue; const i = c.ea[k] * 3; if (relief[i] * relief[i] + relief[i + 1] * relief[i + 1] + relief[i + 2] * relief[i + 2] < 1e-6) continue;
+            const X = all[i], Y = all[i + 1], Z = all[i + 2], cx = Math.floor(X / G), cy = Math.floor(Y / G), cz = Math.floor(Z / G); let best = 1e9, bj = -1;
+            for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) { const L = grid.get(key3(cx + a, cy + b, cz + d)); if (!L) continue; for (let q = 0; q < L.length; q++) { const j = L[q] * 3, e = (x[j] - X) * (x[j] - X) + (x[j + 1] - Y) * (x[j + 1] - Y) + (x[j + 2] - Z) * (x[j + 2] - Z); if (e < best) { best = e; bj = j; } } }
+            if (bj < 0) continue; const sgn = (X - x[bj]) * nn[bj] + (Y - x[bj + 1]) * nn[bj + 1] + (Z - x[bj + 2]) * nn[bj + 2] + GAP;
+            if (sgn > 0) { all[i] -= nn[bj] * sgn; all[i + 1] -= nn[bj + 1] * sgn; all[i + 2] -= nn[bj + 2] * sgn; W.tucked = (W.tucked || 0) + 1; }
+          }
+        }
+        for (let k = 0; k < n * 3; k++) pos.push(x[k]);                         // outer face
+        for (let k = 0; k < n * 3; k++) pos.push(sk[k] - nn[k] * 0.03);         // inner face, just under the skin
+        for (let f = 0; f < c.tris.length; f += 3) { out.push(c.tris[f], c.tris[f + 1], c.tris[f + 2]); out.push(c.tris[f] + n, c.tris[f + 2] + n, c.tris[f + 1] + n); }
+        for (let e = 0; e < c.rim.length; e += 2) { const a = c.rim[e], b = c.rim[e + 1]; out.push(b, a, a + n, b, a + n, b + n); } // hem
+      }
+      for (const ch of W.chains) { // strings
+        const n = ch.ea.length, rad = W.big ? 0.02 : 0.017, K = 6, sk = new Float32Array(n * 3), nn = new Float32Array(n * 3), x = new Float32Array(n * 3), y = new Float32Array(n * 3), lo = rad * 0.45;
+        for (let k = 0; k < n; k++) { at(ch.ea, ch.eb, ch.et, k, s3, n3); for (let d = 0; d < 3; d++) { sk[k * 3 + d] = s3[d]; nn[k * 3 + d] = n3[d]; x[k * 3 + d] = s3[d] + n3[d] * lo; } }
+        for (let it = 0; it < 120; it++) {
+          for (let k = 0; k < n; k++) {
+            const o = k * 3; if (!ch.closed && (k === 0 || k === n - 1)) { y[o] = x[o]; y[o + 1] = x[o + 1]; y[o + 2] = x[o + 2]; continue; }
+            const a = ((k + n - 1) % n) * 3, b = ((k + 1) % n) * 3;
+            const px = x[o] + 0.6 * ((x[a] + x[b]) / 2 - x[o]), py = x[o + 1] + 0.6 * ((x[a + 1] + x[b + 1]) / 2 - x[o + 1]), pz = x[o + 2] + 0.6 * ((x[a + 2] + x[b + 2]) / 2 - x[o + 2]);
+            const h = Math.min(0.2, Math.max(lo, (px - sk[o]) * nn[o] + (py - sk[o + 1]) * nn[o + 1] + (pz - sk[o + 2]) * nn[o + 2]));
+            y[o] = sk[o] + nn[o] * h; y[o + 1] = sk[o + 1] + nn[o + 1] * h; y[o + 2] = sk[o + 2] + nn[o + 2] * h;
+          }
+          x.set(y);
+        }
+        const base = pos.length / 3;
+        for (let k = 0; k < n; k++) {
+          const o = k * 3, a = (ch.closed ? (k + n - 1) % n : Math.max(0, k - 1)) * 3, b = (ch.closed ? (k + 1) % n : Math.min(n - 1, k + 1)) * 3;
+          let tx = x[b] - x[a], ty = x[b + 1] - x[a + 1], tz = x[b + 2] - x[a + 2]; const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
+          const dn = nn[o] * tx + nn[o + 1] * ty + nn[o + 2] * tz; let ux = nn[o] - tx * dn, uy = nn[o + 1] - ty * dn, uz = nn[o + 2] - tz * dn; const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+          const vx = ty * uz - tz * uy, vy = tz * ux - tx * uz, vz = tx * uy - ty * ux;
+          for (let j = 0; j < K; j++) { const an = j / K * Math.PI * 2, cs = Math.cos(an) * rad, sn = Math.sin(an) * rad; pos.push(x[o] + ux * cs + vx * sn, x[o + 1] + uy * cs + vy * sn, x[o + 2] + uz * cs + vz * sn); }
+        }
+        const segs = ch.closed ? n : n - 1;
+        for (let k = 0; k < segs; k++) for (let j = 0; j < K; j++) { const a = base + k * K + j, b = base + k * K + (j + 1) % K, c2 = base + ((k + 1) % n) * K + j, d = base + ((k + 1) % n) * K + (j + 1) % K; out.push(a, b, c2, b, d, c2); }
+        if (!ch.closed) for (const [k, flip] of [[0, false], [n - 1, true]]) { // close the ends
+          const cI = pos.length / 3; pos.push(x[k * 3], x[k * 3 + 1], x[k * 3 + 2]);
+          for (let j = 0; j < K; j++) { const a = base + k * K + j, b = base + k * K + (j + 1) % K; if (flip) out.push(cI, a, b); else out.push(cI, b, a); }
+        }
+      }
+      const P3 = Float32Array.from(pos), T3 = Uint32Array.from(out);
+      let y0 = 1e9, y1 = -1e9; for (let i = 1; i < P3.length; i += 3) { if (P3[i] < y0) y0 = P3[i]; if (P3[i] > y1) y1 = P3[i]; }
+      return { pos: P3, nrm: Float32Array.from(smoothNormals(P3, T3, P3.length / 3)), tris: T3, y0, y1 };
+    }
     // ---- surface anatomy: bone edges, back and seat, muscle separation. Each is a height field drawn on the reference
     // body (dm, at slider 1) and stored per vertex, so it rides every morph and pose. Signs: + stands proud, - sinks.
     const FEAT = {};
@@ -1028,7 +1245,7 @@
       opts = opts || {};
       if (!opts.free) P = natural(P);
       const wantDetail = !opts._ref && DETAILS.some((d) => P[d.key] > 0);
-      if (!REF && !opts._ref && (P.veins > 0 || wantDetail)) REF = build(Object.assign(defaults(), Object.fromEntries(DETAILS.map((d) => [d.key, 0]))), { _ref: true, free: true });
+      if (!REF && !opts._ref && (P.veins > 0 || wantDetail || opts.wear)) REF = build(Object.assign(defaults(), Object.fromEntries(DETAILS.map((d) => [d.key, 0]))), { _ref: true, free: true });
       if (!veinIdx && !opts._ref && P.veins > 0) veinIdx = makeVeins(REF.ref);
       morph(model, targetWeights(P), coarse);
       const rest = {}; for (const name in model.joints) rest[name] = joint(model, coarse, name);
@@ -1130,11 +1347,20 @@
       for (const pt of patches) {
         for (let k = 0; k < pt.nL; k++) { const g = pt.l2g[k] * 3; pt.bIn[k * 3] = all[g]; pt.bIn[k * 3 + 1] = all[g + 1]; pt.bIn[k * 3 + 2] = all[g + 2]; }
         { let c = pt.bIn; pt.chain.forEach((sd2, k) => { c = sd2.compute(c, pt.bufs[k]); }); pt.bB = c; }
+        if (opts.wear) pt.pre = pt.bB.slice();
         if (pt.sd === 2) navelAt = (navel(pt, P), [pt.bB[pt.apexL * 3], pt.bB[pt.apexL * 3 + 1], pt.bB[pt.apexL * 3 + 2]]); else chest.push(detail(pt, P));
         for (let k = 0; k < pt.nLin; k++) { const g = pt.l2g[k] * 3; all[g] = pt.bB[k * 3]; all[g + 1] = pt.bB[k * 3 + 1]; all[g + 2] = pt.bB[k * 3 + 2]; }
         all.set(pt.bB.subarray(pt.nL * 3), pt.base * 3);
       }
       for (let i = 0; i < cents.length; i += 5) for (let k = 0; k < 3; k++) all[cents[i] * 3 + k] = (all[cents[i + 1] * 3 + k] + all[cents[i + 2] * 3 + k] + all[cents[i + 3] * 3 + k] + all[cents[i + 4] * 3 + k]) / 4;
+      let relief = null; // how far fine relief (nipple, navel) stands off the smooth skin, per vertex: [dx, dy, dz]
+      if (opts.wear) {
+        relief = new Float32Array(nAll * 3);
+        for (const pt of patches) {
+          for (let k = 0; k < pt.nLin; k++) { const g = pt.l2g[k] * 3; for (let d = 0; d < 3; d++) relief[g + d] = pt.bB[k * 3 + d] - pt.pre[k * 3 + d]; }
+          for (let k = pt.nL; k * 3 < pt.bB.length; k++) { const g = (pt.base + k - pt.nL) * 3; for (let d = 0; d < 3; d++) relief[g + d] = pt.bB[k * 3 + d] - pt.pre[k * 3 + d]; }
+        }
+      }
       const veins = P.veins > 0 && veinIdx ? veinSegs(P.veins * (0.55 + 0.9 * (1 - P.weight)) * (0.8 + 0.4 * P.muscle)) : null; // lean bodies show them more
       const veinLift = VEIN_H * (1 - sstep(0.2, 0.55, P.weight)) * (0.5 + P.muscle); // under fat a vein shows as colour only
       if (!chest.length && apex[0] >= 0) for (const a of apex) chest.push([all[a * 3], all[a * 3 + 1], all[a * 3 + 2]]);
@@ -1181,6 +1407,10 @@
         if (any) nrm = smoothNormals(all, tris, nAll);
       }
       if (veins && veinLift > 0) for (let i = 0; i < nAll * 3; i += 3) { const h = veinHeight(veins, all[i], all[i + 1], all[i + 2]); if (h > 0) { all[i] += nrm[i] * h * veinLift; all[i + 1] += nrm[i + 1] * h * veinLift; all[i + 2] += nrm[i + 2] * h * veinLift; } }
+      let wearMesh = null;
+      if (opts.wear && REF) { const W = wearTopo(opts.wear === 2 ? 2 : 1); let baseN = nrm; // normals of the skin without its fine relief: the cloth is laid over that smooth surface
+        if (relief) { const sm = Float32Array.from(all.subarray(0, nAll * 3)); for (let i = 0; i < nAll * 3; i++) sm[i] -= relief[i]; baseN = smoothNormals(sm, tris, nAll); }
+        wearCarve(W, all, nrm, P, relief, baseN); nrm = smoothNormals(all, tris, nAll); W.tucked = 0; wearMesh = wearBuild(W, all, nrm, relief, baseN); if (W.tucked) nrm = smoothNormals(all, tris, nAll); wearMesh.tucked = W.tucked; }
       const mesh = { pos: Array.from(all), nrm: Array.from(nrm), tris: Array.from(tris), mask: Array.from(tmask) };
       const J = (name) => posed[name];
       const planes = [];
@@ -1223,7 +1453,7 @@
         }
         ot[i] = m;
       }
-      return { meas, pos: new Float32Array(pos), nrm: new Float32Array(nr), tris: ot, lo, hi, y0: lo[1], y1: hi[1], floorY: ty, veil, veins, veinH: veins ? veinLift : 0,
+      return { meas, wear: wearMesh, pos: new Float32Array(pos), nrm: new Float32Array(nr), tris: ot, lo, hi, y0: lo[1], y1: hi[1], floorY: ty, veil, veins, veinH: veins ? veinLift : 0,
         navel: navelAt,
         nips: chest.length === 2 ? chest : null,
         chest: chest.length === 2 ? [(chest[0][0] + chest[1][0]) / 2, (chest[0][1] + chest[1][1]) / 2, (chest[0][2] + chest[1][2]) / 2] : null };

@@ -41,7 +41,7 @@
     l+=.05*sin(q.x)*sin(q.y)*(1.-abs(2.*l-1.));
     float t=smoothstep(.1,.97,l); return mix(INK, PAPER, t*t*(.4+.6*t)); }`;
   const FS = COMMON + `
-  in vec3 vPos, vNrm; in vec4 vL; out vec4 o;
+  in vec3 vPos, vNrm; in vec4 vL; out vec4 o; uniform float uWear; uniform vec3 uCloth;
   uniform vec3 uEye, uFill, uRim, uC1, uC2, uSss; uniform int uPat; uniform float uVein, uScale, uMetal, uRough, uGloss;
   uniform int uVN; uniform vec4 uVA[128], uVB[128]; uniform float uVH, uSkin;
   // value noise read from a 64^3 lattice texture: the smoothed fraction makes the hardware filter do the same blend as eight hashed corners
@@ -89,6 +89,7 @@
       alb=mix(uC1,uC2,smoothstep(.36,.64,bnd)*uVein)*(.93+.14*ns(p*60.));
     }
     if(vc>0.) alb*=mix(vec3(1.), mix(vec3(.9,.94,.98), vec3(.6,.8,.86), uSkin), clamp(vc*(.25+.55*uSkin),0.,1.)*(1.-uMetal)); // blue-green through skin, a faint shadow in stone, nothing in metal
+    if(uWear>.5){ alb=uCloth*(.92+.16*ns(vPos*700.)); rough=.9; gloss*=.15; metal=0.; vc=0.; } // swimwear: matte cloth of one colour
     float sh=shadow(vL,N), nl=dot(N,Lk), nv=clamp(dot(N,V),0.,1.), fr=pow(1.-nv,5.);
     vec3 Rf=reflect(-V,N);
     // dielectric part
@@ -176,7 +177,7 @@
         gl.bindVertexArray(null); this.count = idx.length;
       } };
   }
-  const body = makeVao(), floor = makeVao(), veil = makeVao();
+  const body = makeVao(), floor = makeVao(), veil = makeVao(), wearVao = makeVao();
   let cloth = null, clothAwake = false, veilIdx = false, gpuCtx = null, veilDirty = false;
 
   // ------------------------------------------------------------ state
@@ -220,14 +221,15 @@
   const LITE = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600; // phones and tablets get a lighter mesh
   // plaster is the starting material; a share code always names its material, and an old code without one means Carrara (0)
   const MAT_DEFAULT = Math.max(0, MAT_LIST.findIndex((m) => m[0] === '石膏'));
-  const state = { P: T.defaults(), plinth: true, mat: MAT_DEFAULT, head: 1, fine: LITE ? 2 : 3, natural: true, duo: false, height: T.REF_HEIGHT, meas: null, focus: false, yaw: 0.45, pitch: 0.08, dist: 0, mesh: null, center: [0, 0, 0], radius: 5 };
+  const state = { wear: 0, wearCol: 0, P: T.defaults(), plinth: true, mat: MAT_DEFAULT, head: 1, fine: LITE ? 2 : 3, natural: true, duo: false, height: T.REF_HEIGHT, meas: null, focus: false, yaw: 0.45, pitch: 0.08, dist: 0, mesh: null, center: [0, 0, 0], radius: 5 };
   let MODEL = null;
   let builders = null, dirtyGeo = 0, dirtyDraw = true, settleTimer = 0;
   const rig = (v, yaw) => { const c = Math.cos(yaw), s = Math.sin(yaw); return norm([v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c]); };
 
   // The fine mesh is built in a worker when one is available; the page shows the quick preview meanwhile.
   let worker = null, workerReady = false, buildSeq = 0, inFlight = 0, wantFinal = false, fineBuilder = null;
-  const buildOpts = () => ({ plinth: state.plinth, head: state.head, free: !state.natural });
+  const buildOpts = () => ({ plinth: state.plinth, head: state.head, free: !state.natural, wear: state.wear });
+  const CLOTH = [[.012, .006, .69], [.018, .018, .024], [.86, .86, .84]]; // ink blue, black, white
   const fine = () => fineBuilder || (fineBuilder = T.createBuilder(MODEL, 2, state.fine));
   function startWorker(meta, buf) {
     try {
@@ -261,6 +263,7 @@
   function apply(m, level) {
     state.mesh = m;
     body.set(m.pos, m.nrm, m.tris);
+    if (m.wear) wearVao.set(m.wear.pos, m.wear.nrm, m.wear.tris); else wearVao.count = 0;
     const c = [(m.lo[0] + m.hi[0]) / 2, (m.lo[1] + m.hi[1]) / 2, (m.lo[2] + m.hi[2]) / 2];
     state.center = c; state.radius = Math.hypot(m.hi[0] - m.lo[0], m.hi[1] - m.lo[1], m.hi[2] - m.lo[2]) / 2;
     const y = m.y0, R = 12;
@@ -357,6 +360,7 @@
     gl.useProgram(pDepth.p); gl.uniformMatrix4fv(pDepth.u.uLVP, false, lvp);
     gl.bindVertexArray(body.vao); gl.drawElements(gl.TRIANGLES, body.count, gl.UNSIGNED_INT, 0);
     if (state.head === 1 && veil.count) { gl.bindVertexArray(veil.vao); gl.drawElements(gl.TRIANGLES, veil.count, gl.UNSIGNED_INT, 0); }
+    if (wearVao.count) { gl.bindVertexArray(wearVao.vao); gl.drawElements(gl.TRIANGLES, wearVao.count, gl.UNSIGNED_INT, 0); }
     // main pass
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
     gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -375,6 +379,7 @@
     gl.useProgram(pDepth.p); gl.uniformMatrix4fv(pDepth.u.uLVP, false, vp);
     gl.bindVertexArray(body.vao); gl.drawElements(gl.TRIANGLES, body.count, gl.UNSIGNED_INT, 0);
     if (state.head === 1 && veil.count) { gl.bindVertexArray(veil.vao); gl.drawElements(gl.TRIANGLES, veil.count, gl.UNSIGNED_INT, 0); }
+    if (wearVao.count) { gl.bindVertexArray(wearVao.vao); gl.drawElements(gl.TRIANGLES, wearVao.count, gl.UNSIGNED_INT, 0); }
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); gl.depthFunc(gl.LEQUAL);
     for (const [pr, vao] of [[pFloor, floor], [pMain, body]]) {
       gl.useProgram(pr.p);
@@ -391,12 +396,14 @@
       }
       if (pr.u.uCenter) gl.uniform3fv(pr.u.uCenter, c);
       if (vao === floor && eye[1] < state.mesh.y0) continue;
+      if (pr.u.uWear) { gl.uniform1f(pr.u.uWear, 0); gl.uniform3fv(pr.u.uCloth, CLOTH[state.wearCol] || CLOTH[0]); }
       if (pr.u.uVN) { const vs = vao === body && state.mesh.veins; gl.uniform1i(pr.u.uVN, vs ? vs.length / 8 : 0);
         if (vs) { const A = new Float32Array(vs.length / 2), B = new Float32Array(vs.length / 2); for (let i = 0; i < vs.length; i += 8) { A.set(vs.subarray(i, i + 4), i / 2); B.set(vs.subarray(i + 4, i + 8), i / 2); }
           gl.uniform4fv(pr.u['uVA[0]'], A); gl.uniform4fv(pr.u['uVB[0]'], B); gl.uniform1f(pr.u.uVH, state.mesh.veinH); } }
       gl.bindVertexArray(vao.vao); gl.drawElements(gl.TRIANGLES, vao.count, gl.UNSIGNED_INT, 0);
       if (pr.u.uVN) gl.uniform1i(pr.u.uVN, 0);
       if (vao === body && state.head === 1 && veil.count) { gl.bindVertexArray(veil.vao); gl.drawElements(gl.TRIANGLES, veil.count, gl.UNSIGNED_INT, 0); }
+      if (vao === body && wearVao.count) { gl.uniform1f(pr.u.uWear, 1); gl.bindVertexArray(wearVao.vao); gl.drawElements(gl.TRIANGLES, wearVao.count, gl.UNSIGNED_INT, 0); }
     }
     if (timed) { // reading one pixel waits for the GPU, which gives the real cost of this frame; aim for about 11 ms
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1); const t = Math.max(1, performance.now() - tDraw);
@@ -440,13 +447,14 @@
     clearTimeout(settleTimer);
     settleTimer = setTimeout(() => { dirtyGeo = 2; syncHash(); }, 140);
   }
-  const code = () => [T.encode(state.P), 'mat=' + state.mat, state.head !== 1 ? 'head=' + state.head : '', state.height !== T.REF_HEIGHT ? 'ht=' + state.height : '', state.natural ? '' : 'nat=0'].filter(Boolean).join('&');
+  const code = () => [T.encode(state.P), 'mat=' + state.mat, state.head !== 1 ? 'head=' + state.head : '', state.wear ? 'wear=' + state.wear : '', state.wear && state.wearCol ? 'wc=' + state.wearCol : '', state.height !== T.REF_HEIGHT ? 'ht=' + state.height : '', state.natural ? '' : 'nat=0'].filter(Boolean).join('&');
   function applyCode(str) {
     const m = /(?:^|&)mat=(\d+)/.exec(str || ''), i = m ? +m[1] : 0;
     state.mat = MAT_DEFAULT; $('#mat').value = state.mat; // plaster only: a material named in an older code is ignored
     const tm = /(?:^|&)ht=(\d+)/.exec(str || ''); state.height = tm ? Math.min(200, Math.max(130, +tm[1])) : T.REF_HEIGHT; $('#stature').value = state.height;
     state.natural = !/(?:^|&)nat=0/.test(str || ''); $('#natural').checked = state.natural;
     const hm = /(?:^|&)head=([0-3])/.exec(str || ''); state.head = hm ? +hm[1] : 1; $('#head').value = state.head;
+    const wm = /(?:^|&)wear=([0-2])/.exec(str || ''), wc = /(?:^|&)wc=([0-2])/.exec(str || ''); state.wear = wm ? +wm[1] : 0; state.wearCol = wc ? +wc[1] : 0; $('#wear').value = state.wear; $('#wearcol').value = state.wearCol;
     setParams(T.decode(str));
   }
   // Every settled change is a step in the history; undo and redo walk it.
@@ -464,6 +472,7 @@
   function syncPick() { // show the current material, head and quality on their controls
     for (const seg of document.querySelectorAll('.seg[data-for]')) { const v = $('#' + seg.dataset.for).value; for (const b of seg.children) b.classList.toggle('on', b.dataset.v === v); }
     [...document.querySelectorAll('#swatches .sw')].forEach((b, i) => b.classList.toggle('on', i === state.mat));
+    $('#wearcol-row').hidden = !state.wear;
     const mn = $('#mat-name'); if (mn) mn.textContent = (MAT_LIST[state.mat] || MAT_LIST[0])[0];
   }
   function syncHash() {
@@ -594,6 +603,9 @@
     $('#stature').value = state.height;
     $('#stature').onchange = () => { const v = Math.round(+$('#stature').value); state.height = v >= 130 && v <= 200 ? v : T.REF_HEIGHT; $('#stature').value = state.height; showSizes(); syncHash(); };
     $('#head').onchange = (e) => { state.head = +e.target.value; dirtyGeo = 2; syncHash(); };
+    $('#wear').onchange = (e) => { state.wear = +e.target.value; previewKey = ''; dirtyGeo = 2; syncHash(); };
+    $('#wear').value = state.wear; $('#wearcol').value = state.wearCol;
+    $('#wearcol').onchange = (e) => { state.wearCol = +e.target.value; dirtyDraw = true; syncHash(); };
     $('#plinth').onchange = (e) => { state.plinth = e.target.checked; dirtyGeo = 2; };
     const sel = $('#mat'); let mi = 0;
     for (const [group, list] of MATS) {
@@ -649,7 +661,9 @@
     $('#stl').onclick = async () => {
       const cm = Math.min(60, Math.max(3, parseFloat($('#height').value) || 15));
       let mesh = fine().build(state.P, buildOpts());
+      const sw = mesh.wear;
       if (mesh.veil) { cloth.setColliders(mesh.veil, true); settle(); mesh = T.mergeMeshes(mesh, cloth.mesh()); }
+      if (sw) mesh = T.mergeMeshes(mesh, sw); // the swimwear is a closed solid of its own, so it prints with the body
       const blob = new Blob([T.toSTL(mesh, cm * 10)], { type: 'model/stl' });
       if (hosted) { // published page: files are saved through the platform
         if (!downloads) { flash('この表示ではファイルを保存できません'); return; }
@@ -721,6 +735,7 @@
   if (hosted) window.claude.use('sample').then((f) => { ask = f; if (f) document.body.classList.add('llm'); }, () => {});
   const shown = (p, v) => p.kind === 'bi' ? Math.round(v * 100) : Math.round((v - p.min) / (p.max - p.min) * 100);
   const unshown = (p, n) => Math.min(p.max, Math.max(p.min, p.kind === 'bi' ? n / 100 : p.min + n / 100 * (p.max - p.min)));
+  const WEARS = ['なし', 'マイクロビキニ', 'ビキニ'], WEAR_COLS = ['青', '黒', '白'];
   const HEADS = { 'ヴェール': 1, '卵形': 2, '球': 3, 'なし': 0 };
   function askPrompt(text) {
     const table = T.GROUPS.map((g) => `## ${g.title}\n` + g.items.map((p) => `${p.key} | ${p.label} | ${p.kind === 'bi' ? '-100..100' : '0..100'} | ${shown(p, state.P[p.key])}${p.lo ? ` | ${p.lo} ← → ${p.hi}` : ''}`).join('\n')).join('\n');
@@ -728,7 +743,7 @@
     return `あなたは3Dトルソ造形ツール「Michelangelo」の操作係です。古典彫刻風の成人女性のトルソ(顔・手足なし)を、スライダーで造形します。ユーザーの言葉の指示を、下の設定の変更に置き換えてください。
 
 出力はJSONオブジェクト1つだけです。前後に文章やコードブロックを付けないでください。
-{"params":{"<key>":<数値>},"preset":<体型名かnull>,"pose":<ポーズ名かnull>,"bust":<胸のタイプ名かnull>,"head":<"ヴェール"|"卵形"|"球"|"なし"|null>,"plinth":<true|false|null>,"view":<視点名かnull>,"reply":"<何をしたかを日本語で1文>"}
+{"params":{"<key>":<数値>},"preset":<体型名かnull>,"pose":<ポーズ名かnull>,"bust":<胸のタイプ名かnull>,"head":<"ヴェール"|"卵形"|"球"|"なし"|null>,"swimwear":<"なし"|"マイクロビキニ"|"ビキニ"|null>,"swimwearColor":<"青"|"黒"|"白"|null>,"plinth":<true|false|null>,"view":<視点名かnull>,"reply":"<何をしたかを日本語で1文>"}
 
 ルール:
 - params には変える項目だけを入れる。値は表の範囲の数値で、表の「今の値」と同じ目盛り。
@@ -744,7 +759,7 @@
 素材は石膏のみで、変えられません。
 視点: ${[...document.querySelectorAll('[data-view]')].map((b) => b.textContent).join('、')}
 
-今の状態: 頭=${Object.keys(HEADS).find((k) => HEADS[k] === state.head)}、台座=${state.plinth ? 'あり' : 'なし'}${z ? `、B${z.bust.toFixed(0)} W${z.waist.toFixed(0)} H${z.hip.toFixed(0)} ${z.cup}カップ(身長${state.height}cm)` : ''}
+今の状態: 水着=${WEARS[state.wear]}(${WEAR_COLS[state.wearCol]})、頭=${Object.keys(HEADS).find((k) => HEADS[k] === state.head)}、台座=${state.plinth ? 'あり' : 'なし'}${z ? `、B${z.bust.toFixed(0)} W${z.waist.toFixed(0)} H${z.hip.toFixed(0)} ${z.cup}カップ(身長${state.height}cm)` : ''}
 
 設定の表(key | 名前 | 範囲 | 今の値 | 小さい側 ← → 大きい側):
 ${table}
@@ -763,6 +778,8 @@ ${talk.length ? '\nこれまでの指示と結果:\n' + talk.slice(-6).map((t, i
       P[k] = unshown(p, v); n++; touched.add(T.POSE_KEYS.includes(k) ? '#poses' : BUST_KEYS.includes(k) ? '#busts' : '#presets');
     }
     if (o.head in HEADS && HEADS[o.head] !== state.head) { state.head = HEADS[o.head]; $('#head').value = state.head; n++; }
+    const wi = WEARS.indexOf(o.swimwear); if (wi >= 0 && wi !== state.wear) { state.wear = wi; $('#wear').value = wi; previewKey = ''; n++; }
+    const ci = WEAR_COLS.indexOf(o.swimwearColor); if (ci >= 0 && ci !== state.wearCol) { state.wearCol = ci; $('#wearcol').value = ci; n++; }
     if (typeof o.plinth === 'boolean' && o.plinth !== state.plinth) { state.plinth = o.plinth; $('#plinth').checked = o.plinth; n++; }
     if (n) { clearChips(); setParams(P); for (const [id, name] of marks) if (!touched.has(id) || id === '#presets' && !touched.has('#presets')) { const b = byText(id, name); if (b) b.classList.add('on'); } }
     const vb = [...document.querySelectorAll('[data-view]')].find((b) => b.textContent === o.view); if (vb) { vb.click(); n++; }
@@ -773,11 +790,12 @@ ${talk.length ? '\nこれまでの指示と結果:\n' + talk.slice(-6).map((t, i
     if (who === 'me') m.textContent = text; else { const d = document.createElement('div'); d.className = 'say'; d.textContent = text; m.appendChild(d); }
     log.appendChild(m); log.scrollTop = log.scrollHeight; return m;
   }
-  const snap = () => ({ P: Object.assign({}, state.P), mat: state.mat, head: state.head, plinth: state.plinth });
+  const snap = () => ({ P: Object.assign({}, state.P), mat: state.mat, head: state.head, plinth: state.plinth, wear: state.wear, wearCol: state.wearCol });
   function changes(a, b) { // short labels for what an answer changed
     const out = [];
     if (a.mat !== b.mat) out.push('素材 ' + MAT_LIST[b.mat][0]);
     if (a.head !== b.head) out.push('頭 ' + Object.keys(HEADS).find((k) => HEADS[k] === b.head));
+    if (a.wear !== b.wear) out.push('水着 ' + WEARS[b.wear]); if (a.wearCol !== b.wearCol) out.push('水着の色 ' + WEAR_COLS[b.wearCol]);
     if (a.plinth !== b.plinth) out.push('台座 ' + (b.plinth ? 'あり' : 'なし'));
     for (const p of T.PARAMS) { const x = shown(p, a.P[p.key]), y = shown(p, b.P[p.key]); if (x !== y) out.push(`${p.label} ${x} → ${y}`); }
     return out;
