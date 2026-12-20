@@ -1,0 +1,6 @@
+// Cloudflare Workers の静的アセット配信。src/ をそのまま配る(ビルド不要)。
+{
+  "name": "michelangelo",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./src" }
+}
