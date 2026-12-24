@@ -922,8 +922,8 @@ ${talk.length ? '\nこれまでの指示と結果:\n' + talk.slice(-6).map((t, i
   function closePublish() { $('#pub').hidden = true; pubImage = null; }
   function openPublish() {
     if (!site.user) { // sign in first, and come back to this same body
-      if (!site.login && !site.dev) { flash('ログインは準備中です'); return; }
-      location.href = (site.dev ? '/auth/dev?back=' : '/auth/x/login?back=') + encodeURIComponent('/make#' + code()); return;
+      if (!site.login && !site.mock && !site.dev) { flash('ログインは準備中です'); return; }
+      location.href = (site.login ? '/auth/x/login?back=' : site.mock ? '/auth/mock?back=' : '/auth/dev?back=') + encodeURIComponent('/make#' + code()); return;
     }
     draw(false, { w: 1440, h: 1800 });
     const cv = document.createElement('canvas'); cv.width = 800; cv.height = 1000; const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(canvas, 0, 0, 800, 1000); dirtyDraw = true;

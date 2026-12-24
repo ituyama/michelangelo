@@ -38,10 +38,10 @@
 <script>
 (function () {
   'use strict';
-  const { $, el, icon, api, toast, who, avatar, ago, header, state, loginUrl } = Site;
+  const { $, el, icon, api, toast, who, avatar, ago, header, state, loginUrl, canLogin, loginLabel } = Site;
   const id = (/^\/w\/([A-Za-z0-9_-]{6,20})$/.exec(location.pathname) || [])[1];
   let work = null;
-  const needLogin = () => { if (state.user) return false; if (state.login || state.dev) location.href = loginUrl(); else toast('ログインは準備中です'); return true; };
+  const needLogin = () => { if (state.user) return false; if (canLogin()) location.href = loginUrl(); else toast('ログインは準備中です'); return true; };
   function paintLike() { const b = $('#like'); b.textContent = ''; b.append(icon('heart'), String(work.likes)); b.classList.toggle('on', !!work.liked); }
   function comment(c) {
     const x = (c.mine || work.mine || (state.user && state.user.admin)) ? el('button', { class: 'btn quiet x', text: '削除', onclick: async () => { if (!confirm('このコメントを削除しますか?')) return; try { await api('/api/comments/' + c.id, { method: 'DELETE' }); row.remove(); count(-1); } catch (e) { toast(e.text); } } })
@@ -69,7 +69,7 @@
     $('#xpost').href = 'https://x.com/intent/post?' + new URLSearchParams({ url: location.origin + '/w/' + id, text: (work.title || '無題') + ' | Michelangelo' });
     $('#report').onclick = () => report('work', id);
     if (work.mine || (state.user && state.user.admin)) { $('#del').hidden = false; $('#report').hidden = !!work.mine; $('#del').onclick = async () => { if (!confirm('この作品を削除しますか?コメントも消えます。')) return; try { await api('/api/works/' + id, { method: 'DELETE' }); location.href = '/'; } catch (e) { toast(e.text); } }; }
-    if (state.user) $('#say').hidden = false; else { $('#signin').hidden = false; const a = $('#signin-a'); if (state.login || state.dev) a.href = loginUrl(); else { a.textContent = 'コメントはログイン準備中です'; a.style.opacity = .45; } }
+    if (state.user) $('#say').hidden = false; else { $('#signin').hidden = false; const a = $('#signin-a'); if (canLogin()) { a.href = loginUrl(); a.textContent = loginLabel() + 'してコメント'; } else { a.textContent = 'コメントはログイン準備中です'; a.style.opacity = .45; } }
     $('#body').oninput = () => { $('#left').textContent = String(280 - $('#body').value.length); };
     $('#say').onsubmit = async (e) => { e.preventDefault(); const t = $('#body').value.trim(); if (!t) return; const b = $('#say button'); b.disabled = true;
       try { const d = await api('/api/works/' + id + '/comments', { method: 'POST', body: { body: t } }); $('#comments').append(comment(d.comment)); count(1); $('#body').value = ''; $('#left').textContent = '280'; } catch (er) { toast(er.text); } finally { b.disabled = false; } };

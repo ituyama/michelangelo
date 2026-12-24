@@ -91,3 +91,7 @@ npx wrangler dev
 ```
 
 `.dev.vars` に `DEV_LOGIN=1` を置くと、X なしで `/auth/dev?as=<名前>` からログインできる(手元専用。本番には絶対に設定しない)。通しの確認は `node tools/site.js <出力先>`。
+
+### 仮ログイン
+
+`wrangler.jsonc` の `MOCK_LOGIN=1` が入っている間は、`/auth/mock` で表示名を決めるだけでログインできる。本人確認は一切ないので、X ログインを入れたらこの変数を消すこと。

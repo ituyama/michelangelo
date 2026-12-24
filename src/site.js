@@ -20,8 +20,9 @@
   function avatar(by) { const a = safeAvatar(by && by.avatar); if (!a) return el('span', { class: 'ph' }); const i = el('img', { alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }); i.src = a; i.onerror = () => i.replaceWith(el('span', { class: 'ph' })); return i; }
   function who(by, link) { const w = el(link ? 'a' : 'span', { class: 'who' }, avatar(by), el('b', { text: by.name || by.username })); if (link) w.href = '/u/' + encodeURIComponent(by.username); return w; }
   function ago(t) { const s = (Date.now() - t) / 1000; if (s < 60) return 'たった今'; if (s < 3600) return Math.floor(s / 60) + '分前'; if (s < 86400) return Math.floor(s / 3600) + '時間前'; if (s < 86400 * 30) return Math.floor(s / 86400) + '日前'; const d = new Date(t); return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate(); }
-  const loginUrl = () => (state.dev ? '/auth/dev?back=' : '/auth/x/login?back=') + encodeURIComponent(location.pathname + location.search);
-  const state = { user: null, login: false, dev: false, ready: null };
+  const loginUrl = () => (state.login ? '/auth/x/login?back=' : state.mock ? '/auth/mock?back=' : '/auth/dev?back=') + encodeURIComponent(location.pathname + location.search);
+  const canLogin = () => state.login || state.mock || state.dev, loginLabel = () => state.login ? 'Xでログイン' : 'ログイン(仮)';
+  const state = { user: null, login: false, mock: false, dev: false, ready: null };
   function header() {
     document.body.insertAdjacentHTML('afterbegin', SPRITE);
     const bar = el('header', { class: 'bar' });
@@ -29,7 +30,7 @@
     const slot = el('span', { id: 'me-slot' });
     bar.append(logo, el('span', { class: 'sp' }), el('a', { class: 'btn primary', href: '/make' }, icon('plus'), el('span', { text: 'つくる' })), slot);
     document.body.prepend(bar);
-    state.ready = api('/api/me').then((d) => { state.user = d.user; state.login = d.login; state.dev = !!d.dev; }).catch(() => {}).then(() => {
+    state.ready = api('/api/me').then((d) => { state.user = d.user; state.login = d.login; state.dev = !!d.dev; state.mock = !!d.mock; }).catch(() => {}).then(() => {
       slot.textContent = '';
       if (state.user) {
         const menu = el('div', { class: 'menu', hidden: '' }, el('a', { href: '/u/' + encodeURIComponent(state.user.username), text: '自分の作品' }),
@@ -37,11 +38,11 @@
           el('button', { class: 'danger', text: '退会(投稿とコメントをすべて削除)', onclick: async () => { if (!confirm('アカウントと、あなたの作品・コメント・いいねをすべて削除します。元に戻せません。よろしいですか?')) return; try { await api('/api/me', { method: 'DELETE' }); location.href = '/'; } catch (e) { toast(e.text); } } }));
         const b = el('button', { type: 'button', 'aria-label': 'アカウント', onclick: (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; } }, avatar(state.user)); b.firstChild.style.cssText = 'width:30px;height:30px;border-radius:50%';
         slot.append(el('span', { class: 'me' }, b, menu)); document.addEventListener('click', () => { menu.hidden = true; });
-      } else if (state.login || state.dev) slot.append(el('a', { class: 'btn', href: loginUrl(), text: 'Xでログイン' }));
+      } else if (canLogin()) slot.append(el('a', { class: 'btn', href: loginUrl(), text: loginLabel() }));
       else slot.append(el('span', { class: 'btn', style: 'opacity:.45;cursor:default', title: 'ログインは準備中です', text: 'ログイン準備中' }));
     });
     if (/[?&]login=failed/.test(location.search)) { toast('ログインできませんでした'); history.replaceState(null, '', location.pathname); }
     return state.ready;
   }
-  window.Site = { $, el, icon, api, toast, who, avatar, ago, header, state, loginUrl };
+  window.Site = { $, el, icon, api, toast, who, avatar, ago, header, state, loginUrl, canLogin, loginLabel };
 })();

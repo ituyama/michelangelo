@@ -55,6 +55,25 @@ async function xCallback(req, env, url) {
 }
 const upsertUser = (env, id, username, name, avatar) => env.DB.prepare('INSERT INTO users (id, username, name, avatar, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET username = excluded.username, name = excluded.name, avatar = excluded.avatar').bind(id, username, name, avatar, Date.now()).run();
 
+// ---------------------------------------------------------------- stand-in sign-in (MOCK_LOGIN=1), until X sign-in is set up
+// Anyone can pick a display name and gets an account tied to this browser's session. It proves nothing about who they are.
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const safeBack = (b) => typeof b === 'string' && /^\/[A-Za-z0-9/_\-#=&.%+]*$/.test(b) && !b.startsWith('//') ? b : '/';
+async function mockLogin(req, env, url) {
+  if (req.method === 'POST') {
+    if (req.headers.get('origin') !== url.origin) return new Response('forbidden', { status: 403 });
+    const f = await req.formData(), name = clean(f.get('name'), 30) || 'ゲスト', back = safeBack(f.get('back'));
+    const id = 'm' + rand(8), username = ((name.normalize('NFKC').match(/[A-Za-z0-9_]/g) || []).join('').slice(0, 12) || 'guest') + '_' + rand(2);
+    await upsertUser(env, id, username, name, '');
+    return new Response(null, { status: 303, headers: { location: back, 'set-cookie': await startSession(env, id, url.protocol === 'https:'), 'cache-control': 'no-store' } });
+  }
+  const back = safeBack(url.searchParams.get('back'));
+  return new Response(`<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>仮ログイン | Michelangelo</title><link rel="stylesheet" href="/site.css">
+<style>main{max-width:380px;padding-top:14vh}h2{font:400 40px/1 var(--disp);margin:0 0 10px}p{color:var(--dim);margin:0 0 22px}input[type=text]{width:100%;padding:11px 12px;background:transparent;border:1px solid var(--line);border-radius:2px;outline:none;margin-bottom:10px}input[type=text]:focus{border-color:var(--ink)}.btn{width:100%;padding:11px}</style></head>
+<body><main><h2>仮ログイン</h2><p>Xログインを用意するまでの仮の入口です。表示名を決めるだけで入れます。アカウントはこのブラウザに結びつき、ログアウトすると同じアカウントには戻れません。</p>
+<form method="post" action="/auth/mock"><input type="hidden" name="back" value="${esc(back)}"><input type="text" name="name" maxlength="30" placeholder="表示名" autofocus required><button class="btn primary" type="submit">この名前で入る</button></form></main></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
 // ---------------------------------------------------------------- api
 async function api(req, env, url, path) {
   const m = req.method, seg = path.split('/').filter(Boolean); // ['api', ...]
@@ -66,7 +85,7 @@ async function api(req, env, url, path) {
   const body = async () => { try { const t = await req.text(); if (t.length > 600000) return null; return JSON.parse(t || '{}'); } catch (e) { return null; } };
 
   if (seg[1] === 'me' && seg.length === 2) {
-    if (m === 'GET') return json({ user: user ? { id: user.id, username: user.username, name: user.name, avatar: user.avatar, admin: user.admin } : null, login: !!(env.X_CLIENT_ID && env.X_CLIENT_SECRET), dev: env.DEV_LOGIN === '1' });
+    if (m === 'GET') return json({ user: user ? { id: user.id, username: user.username, name: user.name, avatar: user.avatar, admin: user.admin } : null, login: !!(env.X_CLIENT_ID && env.X_CLIENT_SECRET), mock: env.MOCK_LOGIN === '1', dev: env.DEV_LOGIN === '1' });
     if (m === 'DELETE') { const e = need(); if (e) return e; await deleteUser(env, user.id); return json({ ok: true }, 200, { 'set-cookie': cookie('sid', '', 0, url.protocol === 'https:') }); }
   }
   if (seg[1] === 'logout' && m === 'POST') {
@@ -194,6 +213,7 @@ export default {
       if (path.startsWith('/api/')) res = await api(req, env, url, path);
       else if (path === '/auth/x/login') res = await xLogin(req, env, url);
       else if (path === '/auth/x/callback') res = await xCallback(req, env, url);
+      else if (path === '/auth/mock' && env.MOCK_LOGIN === '1') res = await mockLogin(req, env, url);
       else if (path === '/auth/dev' && env.DEV_LOGIN === '1') { // local testing only: never set DEV_LOGIN on the deployed site
         const n = (url.searchParams.get('as') || 'tester').replace(/[^a-z0-9_]/gi, '').slice(0, 15) || 'tester', id = '9' + [...n].map((c) => c.charCodeAt(0) % 10).join('');
         await upsertUser(env, id, n, n, ''); res = new Response(null, { status: 302, headers: { location: url.searchParams.get('back') || '/', 'set-cookie': await startSession(env, id, false) } });

@@ -5,6 +5,7 @@
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./src", "binding": "ASSETS", "run_worker_first": ["/", "/make", "/api/*", "/auth/*", "/w/*", "/u/*", "/img/*"] },
   "d1_databases": [{ "binding": "DB", "database_name": "michelangelo", "database_id": "e027b6bb-cd85-47e9-beca-72c3e60a63fd", "migrations_dir": "migrations" }],
+  "vars": { "MOCK_LOGIN": "1" }, // 仮ログイン。Xログインを入れたら消す
   "keep_vars": true, // ダッシュボードで入れた変数(ADMIN_X_IDS など)をデプロイで消さない
   "observability": { "enabled": true }
 }
