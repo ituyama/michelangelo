@@ -103,6 +103,8 @@
   #pic .card { display: grid; gap: 14px; justify-items: stretch; max-height: 100%; width: min(440px, 100%, (100dvh - 130px) * .8); }
   #pic img { display: block; width: 100%; height: auto; margin: 0 auto; border: 1px solid var(--line); border-radius: 2px; box-shadow: 0 18px 50px rgba(26,17,217,.14); }
   a.btn { text-decoration: none; color: inherit; }
+  body:not(.male) .monly { display: none !important; }
+  body.male .fonly, body.male #sizes .nums > div:nth-child(4), body.male #sz-sub, body.male #match { display: none !important; }
   #pub { position: fixed; inset: 0; z-index: 10; background: rgba(236,238,237,.9); display: grid; place-items: center; padding: 20px; animation: pane-in .2s ease; }
   #pub .card { display: grid; gap: 12px; max-height: 100%; width: min(380px, 100%, (100dvh - 250px) * .8); }
   #pub img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 2px; box-shadow: 0 18px 50px rgba(26,17,217,.14); }
@@ -381,9 +383,10 @@
       <button data-tab="gallery"><svg class="i"><use href="#i-people"/></svg>ギャラリー</button>
     </nav>
     <div id="top" class="pane">
+      <section><div class="rows"><div class="set"><span>体</span><select id="sex" class="src"><option value="0">女性</option><option value="1">男性</option></select></div></div></section>
       <section><div class="cap">体型</div><div id="presets" class="chips"></div></section>
       <section><div class="cap">ポーズ</div><div id="poses" class="chips"></div></section>
-      <section><div class="cap">胸のタイプ</div><div id="busts" class="chips"></div></section>
+      <section class="fonly"><div class="cap">胸のタイプ</div><div id="busts" class="chips"></div></section>
       <section><button id="random" class="btn wide"><svg class="i"><use href="#i-dice"/></svg>ランダムに生成</button></section>
     </div>
     <div id="groups" class="pane"><label class="find"><svg class="i"><use href="#i-search"/></svg><input id="find" type="text" placeholder="項目を探す  例: 腰、乳頭、血管" autocomplete="off" spellcheck="false"></label><div id="find-none" class="hint">該当する項目がありません。</div></div>

@@ -26,6 +26,13 @@ for age in ['young', 'old']:
             names.append(f'breast/female-{age}-{m}muscle-{w}weight-{c}cup-{f}firmness')
     for e in ['caucasian', 'asian', 'african']:
         names.append(f'macrodetails/{e}-female-{age}')
+    # the male body: same mesh, its own overall shapes (it has no separate breast shapes)
+    for m, w in itertools.product(lv, lv):
+        names.append(f'macrodetails/universal-male-{age}-{m}muscle-{w}weight')
+        for p in ['ideal', 'uncommon']:
+            names.append(f'macrodetails/proportions/male-{age}-{m}muscle-{w}weight-{p}proportions')
+    for e in ['caucasian', 'asian', 'african']:
+        names.append(f'macrodetails/{e}-male-{age}')
 detail = {
     'torso': ['torso-scale-horiz-decr', 'torso-scale-horiz-incr', 'torso-scale-depth-decr', 'torso-scale-depth-incr',
               'torso-scale-vert-decr', 'torso-scale-vert-incr', 'torso-vshape-decr', 'torso-vshape-incr',
@@ -45,7 +52,7 @@ detail = {
     'armslegs': [f'{s}-{k}-{d}' for s in 'lr' for k in ['upperarm-shoulder-muscle', 'upperarm-muscle', 'upperarm-fat',
                                                          'upperleg-muscle', 'upperleg-fat'] for d in ['decr', 'incr']],
     'bodyshapes': [f'bodyshapes-elvs-fem-{k}' for k in ['neat-hourglass', 'full-hourglass', 'triangle', 'invert-triangle',
-                                                         'rectangle', 'apple', 'lean-column', 'diamond']],
+                                                         'rectangle', 'apple', 'lean-column', 'diamond']] + [f'bodyshapes-elvs-man-{k}' for k in ['trapezoid', 'invert-triangle', 'rectangle', 'triangle', 'apple', 'lean-column']],
 }
 for d, lst in detail.items():
     names += [f'{d}/{n}' for n in lst]

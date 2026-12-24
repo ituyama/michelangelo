@@ -32,6 +32,7 @@
       { key: 'hipW', label: '骨盤の幅', kind: 'bi', t: 'hip-scale-horiz' },
       { key: 'hipD', label: '骨盤の厚み', kind: 'bi', t: 'hip-scale-depth' },
       { key: 'waistPos', label: 'くびれの位置', kind: 'bi', t: 'hip-waist', neg: 'down', pos: 'up', lo: '低い', hi: '高い' },
+      { key: 'neck', label: '首の太さ', kind: 'bi', t: 'measure-neck-circ' },
     ] },
     { title: '胸', items: [
       { key: 'cup', label: '大きさ', kind: 'uni', def: 0.5 },
@@ -93,6 +94,7 @@
       { key: 'vline', label: '腹斜筋(Vライン)', kind: 'uni', def: 0 },
       { key: 'serratus', label: '前鋸筋', kind: 'uni', def: 0 },
       { key: 'backMuscle', label: '背筋', kind: 'uni', def: 0 },
+      { key: 'pecLine', label: '大胸筋の輪郭', kind: 'uni', def: 0 },
     ] },
     { title: 'たるみ・段', items: [
       { key: 'bellySag', label: '下腹のたるみ', kind: 'uni', def: 0 },
@@ -119,6 +121,14 @@
       { key: 'sApple', label: 'りんご', kind: 'uni', def: 0, t: 'bodyshapes-elvs-fem-apple' },
       { key: 'sColumn', label: 'スリム', kind: 'uni', def: 0, t: 'bodyshapes-elvs-fem-lean-column' },
     ] },
+    { title: '体型タイプ(男性)', items: [
+      { key: 'mTrapezoid', label: '台形', kind: 'uni', def: 0, t: 'bodyshapes-elvs-man-trapezoid' },
+      { key: 'mInvTri', label: '逆三角', kind: 'uni', def: 0, t: 'bodyshapes-elvs-man-invert-triangle' },
+      { key: 'mRect', label: '長方形', kind: 'uni', def: 0, t: 'bodyshapes-elvs-man-rectangle' },
+      { key: 'mTri', label: '三角', kind: 'uni', def: 0, t: 'bodyshapes-elvs-man-triangle' },
+      { key: 'mApple', label: 'りんご', kind: 'uni', def: 0, t: 'bodyshapes-elvs-man-apple' },
+      { key: 'mColumn', label: 'スリム', kind: 'uni', def: 0, t: 'bodyshapes-elvs-man-lean-column' },
+    ] },
     { title: '切り口', items: [
       { key: 'cutNeck', label: '首', kind: 'cut', def: 0.4, min: 0.15, max: 0.5, lo: '短い', hi: '長い' },
       { key: 'cutArm', label: '腕', kind: 'cut', def: 0.42, min: 0.36, max: 0.8, lo: '短い', hi: '長い' },
@@ -131,6 +141,11 @@
     if (p.kind === 'uni') { p.min = 0; p.max = 1; }
   }
   const defaults = () => Object.fromEntries(PARAMS.map((p) => [p.key, p.def]));
+  // Sliders that only mean something on the female body: breast volume and form, and the female figure types.
+  const FEMALE_KEYS = PARAMS.filter((p) => /^(cup|firmness|breast[A-Z]|underbust$|s[A-Z])/.test(p.key)).map((p) => p.key);
+  const MALE_KEYS = PARAMS.filter((p) => /^(m[A-Z]|pecLine$)/.test(p.key)).map((p) => p.key);
+  const femaleOver = () => Object.fromEntries(MALE_KEYS.map((k) => [k, 0]));
+  const maleOver = () => Object.assign(Object.fromEntries(FEMALE_KEYS.map((k) => [k, 0])), { firmness: 1, male: 1 });
 
   // ---------------------------------------------------------------- data
   function loadData(meta, buf) {
@@ -155,14 +170,15 @@
     const ages = { young: 1 - P.age, old: P.age };
     const M = tri(P.muscle), W = tri(P.weight), C = tri(P.cup), Fm = tri(P.firmness);
     const prop = { ideal: Math.max(0, 2 * P.proportion - 1), uncommon: Math.max(0, 1 - 2 * P.proportion) };
+    const sex = P.male ? 'male' : 'female'; // the same mesh carries both bodies; the male one has no separate breast shapes
     for (const a in ages) {
-      for (const e of ['caucasian', 'asian', 'african']) add(`${e}-female-${a}`, ages[a] / 3);
+      for (const e of ['caucasian', 'asian', 'african']) add(`${e}-${sex}-${a}`, ages[a] / 3);
       for (const m in M) for (const wt in W) {
         const k = ages[a] * M[m] * W[wt];
         if (k <= 1e-5) continue;
-        add(`universal-female-${a}-${m}muscle-${wt}weight`, k);
-        for (const p in prop) add(`female-${a}-${m}muscle-${wt}weight-${p}proportions`, k * prop[p]);
-        for (const c in C) for (const f in Fm) add(`female-${a}-${m}muscle-${wt}weight-${c}cup-${f}firmness`, k * C[c] * Fm[f]);
+        add(`universal-${sex}-${a}-${m}muscle-${wt}weight`, k);
+        for (const p in prop) add(`${sex}-${a}-${m}muscle-${wt}weight-${p}proportions`, k * prop[p]);
+        if (!P.male) for (const c in C) for (const f in Fm) add(`female-${a}-${m}muscle-${wt}weight-${c}cup-${f}firmness`, k * C[c] * Fm[f]);
       }
     }
     add('nipple-point-decr', 1);
@@ -819,7 +835,8 @@
       const glands = [], nG = Math.round(28 * P.areolaBumps);
       for (let g = 0; g < nG; g++) {
         const th = TAU * hash(g, 1, sd + 20), rr = rbF * 1.2 + (ra * 0.86 - rbF * 1.2) * Math.sqrt(0.08 + 0.92 * hash(g, 2, sd + 20));
-        glands.push([rr * Math.cos(th), rr * Math.sin(th), 0.011 + 0.012 * hash(g, 3, sd + 20), 0.0015 + 0.003 * hash(g, 4, sd + 20)]);
+        const gk = Math.min(1, ra / 0.2); // glands stay in scale with a small areola
+        glands.push([rr * Math.cos(th), rr * Math.sin(th), gk * (0.011 + 0.012 * hash(g, 3, sd + 20)), gk * (0.0015 + 0.003 * hash(g, 4, sd + 20))]);
       }
       // fissures that run across the tip toward the middle, and the duct openings between them (4 to 18 in life)
       const nF = 6 + Math.floor(3 * hash(7, sd, 1)), fis = [], ducts = [];
@@ -829,7 +846,8 @@
       for (let i = 0; i < nV * 3; i += 3) {
         const l = loc(i), r0 = Math.hypot(l[0], l[1]);
         if (r0 >= lim) { out[i] = bB[i]; out[i + 1] = bB[i + 1]; out[i + 2] = bB[i + 2]; continue; }
-        const res = l[2] - quad(l[0], l[1]), t = r0 / lim, g = a0 + (1 - a0) * t * t * (3 - 2 * t); // gather toward the apex, slope-matched at the rim
+        const t = r0 / lim, res = (l[2] - quad(l[0], l[1])) * (P.male ? sstep(0.5, 0.95, t) : 1), // the male base shape has a dent of its own at the nipple; leave it out
+           g = a0 + (1 - a0) * t * t * (3 - 2 * t); // gather toward the apex, slope-matched at the rim
         const pa = l[0] * g / sa, pb = l[1] * g / sb, r = Math.hypot(pa, pb) || 1e-9, th = Math.atan2(pb, pa), ca = pa / r, cb = pb / r;
         const p0 = prof(r, th), e = 0.004 * rp, p1 = prof(r + e, th), p2 = prof(Math.max(0, r - e), th);
         let tR = p1[0] - p2[0], tH = p1[1] - p2[1]; { const m = Math.hypot(tR, tH) || 1; tR /= m; tH /= m; }
@@ -952,8 +970,8 @@
     //   flesh   gives way under a string: a groove with a slight swell beside it, deeper on a softer body.
     // kind 1 = micro, 2 = regular.
     const WEAR = {};
-    function wearTopo(kind) {
-      if (WEAR[kind]) return WEAR[kind];
+    function wearTopo(kind, noTop) {
+      const ck = kind + (noTop ? 10 : 0); if (WEAR[ck]) return WEAR[ck];
       const big = kind === 2, r = REF.ref, rn = REF.refN, N = nAll;
       const cx = 1.06, cy = 3.36, ht = big ? 0.95 : 0.5, hb = big ? 0.52 : 0.32, wb = big ? 0.74 : 0.4, yu = 2.9, yt = cy - hb;
       const A = [cx - 0.14, cy + ht], B = [cx + wb, yt], C = [cx - wb, yt];
@@ -967,7 +985,7 @@
         const sx = r[i * 3], x = Math.abs(sx), y = r[i * 3 + 1], z = r[i * 3 + 2], ny = rn[i * 3 + 1], nz = rn[i * 3 + 2];
         const lvl = Math.max(0.35, Math.sqrt(Math.max(0, 1 - ny * ny))); // a level line is closer, along the surface, where the surface lies flat
         const put = (k, f, d) => { F[k][i] = f; R[k][i] = 1; if (d < S[i]) S[i] = d; };
-        if (y > 2.3 && y < 6) {
+        if (!noTop && y > 2.3 && y < 6) {
           const front = z > 0.3 && (nz > -0.15 || (x - cx) * (x - cx) + (y - cy) * (y - cy) < 0.09); // a nipple's own wall can face backwards: it is still the front
           if (front && y < 4.6) Pf[i] = Math.min(edge(x, y, A, B), edge(x, y, B, C), edge(x, y, C, A));
           if (y < 3.7) { const d = y - (yu + (yt - yu) * sstep(0.35, 1.05, z)); put(0, d, Math.abs(d) / lvl); } // band round the chest: under the bust at the back and sides, up to the cups in front
@@ -1026,7 +1044,7 @@
           chains.push({ closed, ea: Uint32Array.from(keep, (v) => ea[v]), eb: Uint32Array.from(keep, (v) => eb[v]), et: Float32Array.from(keep, (v) => et[v]) });
         }
       }
-      return (WEAR[kind] = { big, S, Pf, clip, chains });
+      return (WEAR[ck] = { big, S, Pf, clip, chains });
     }
     function wearCarve(W, all, nrm, P, relief, baseN) { // flesh gives way under a taut string, and a nipple is pressed down by the cloth over it
       const dig = 0.01 + 0.03 * Math.min(1, Math.max(0, P.weight)), S = W.S, Pf = W.Pf, SQ = 0.4;
@@ -1170,6 +1188,7 @@
       const dpl = (x, y, pts) => { let best = 1e9; for (let k = 0; k + 1 < pts.length; k++) { const ax = pts[k][0], ay = pts[k][1], bx = pts[k + 1][0] - ax, by = pts[k + 1][1] - ay; let t = ((x - ax) * bx + (y - ay) * by) / (bx * bx + by * by); t = t < 0 ? 0 : t > 1 ? 1 : t; const d = Math.hypot(x - ax - bx * t, y - ay - by * t); if (d < best) best = d; } return best; };
       const CLAV = [[0.16, 4.9], [0.6, 4.88], [1.1, 4.97], [1.62, 5.04]], ARCH = [[0, 2.95], [0.42, 2.62], [0.82, 2.28], [1.12, 1.98]];
       const VL = [[1.02, 0.52], [0.62, 0.02], [0.27, -0.42]], SMED = [[0.52, 4.5], [0.6, 3.5], [0.74, 3.36]], SLAT = [[0.74, 3.36], [1.36, 4.25]], SSP = [[0.58, 4.42], [1.5, 4.72]];
+      const PEC = [[0.1, 3.1], [0.5, 2.98], [1.0, 2.95], [1.45, 3.1], [1.75, 3.5]];
       const lean = (P) => Math.min(1.4, Math.max(0.25, 1.5 - 1.6 * P.weight)), mus = (P) => (0.4 + 1.2 * P.muscle) * Math.min(1.3, Math.max(0.2, 1.45 - 1.6 * P.weight));
       return [
         { key: 'collar', k: lean, f: (x, y, z, nx, ny, nz) => { const F = sstep(-0.15, 0.3, nz); if (!F || y < 4.4) return 0; const d = dpl(x, y, CLAV);
@@ -1196,6 +1215,9 @@
           return F * h; } },
         { key: 'vline', k: mus, f: (x, y, z, nx, ny, nz) => { const F = sstep(0.1, 0.5, nz); if (!F || y > 1.2 || y < -0.7) return 0; return F * (-0.024 * gs(dpl(x, y, VL), 0, 0.075) + 0.013 * gs(dpl(x - 0.16, y - 0.2, VL), 0, 0.16)); } },
         { key: 'serratus', k: mus, f: (x, y, z, nx, ny, nz) => { if (y < 2 || y > 3.5 || x < 0.8) return 0; let h = 0; for (let k = 0; k < 4; k++) h += gs(Math.hypot((x - 1.08 - 0.035 * k) * 0.8, y - 2.28 - 0.29 * k), 0, 0.105); return 0.015 * h * sstep(0.25, 0.65, Math.abs(nx)) * sstep(-0.2, 0.2, nz); } },
+        { key: 'pecLine', k: mus, f: (x, y, z, nx, ny, nz) => { const F = sstep(0.05, 0.45, nz); if (!F || y < 2.5 || y > 4.8) return 0; // the lower edge of the chest muscle, the plate above it, and the furrow down the breastbone
+          const d = dpl(x, y, PEC), above = sstep(-0.05, 0.25, y - (2.97 + 0.12 * Math.abs(x - 0.9))), offNip = sstep(0.3, 0.42, Math.hypot(x - 1.02, y - 3.38)); // the fine nipple surface is left alone
+          return F * offNip * (-0.022 * gs(d, 0, 0.07) * sstep(0.08, 0.3, x) + 0.012 * gs(dpl(x, y - 0.3, PEC), 0, 0.24) * above - 0.016 * gs(x, 0, 0.07) * win(y, 3.0, 4.55, 0.15)); } },
         { key: 'backMuscle', k: mus, f: (x, y, z, nx, ny, nz) => { const B = sstep(0.1, 0.5, -nz); if (!B) return 0; return B * (0.022 * gs(x, 0.27, 0.14) * win(y, 0.75, 2.7, 0.3) + 0.012 * gs(x, 0.5, 0.25) * win(y, 4.3, 4.95, 0.2)); } },
       ];
     })();
@@ -1244,6 +1266,7 @@
     function build(P, opts) {
       opts = opts || {};
       if (!opts.free) P = natural(P);
+      P = Object.assign({}, P, opts.male ? maleOver() : femaleOver());
       const wantDetail = !opts._ref && DETAILS.some((d) => P[d.key] > 0);
       if (!REF && !opts._ref && (P.veins > 0 || wantDetail || opts.wear)) REF = build(Object.assign(defaults(), Object.fromEntries(DETAILS.map((d) => [d.key, 0]))), { _ref: true, free: true });
       if (!veinIdx && !opts._ref && P.veins > 0) veinIdx = makeVeins(REF.ref);
@@ -1408,7 +1431,7 @@
       }
       if (veins && veinLift > 0) for (let i = 0; i < nAll * 3; i += 3) { const h = veinHeight(veins, all[i], all[i + 1], all[i + 2]); if (h > 0) { all[i] += nrm[i] * h * veinLift; all[i + 1] += nrm[i + 1] * h * veinLift; all[i + 2] += nrm[i + 2] * h * veinLift; } }
       let wearMesh = null;
-      if (opts.wear && REF) { const W = wearTopo(opts.wear === 2 ? 2 : 1); let baseN = nrm; // normals of the skin without its fine relief: the cloth is laid over that smooth surface
+      if (opts.wear && REF) { const W = wearTopo(opts.wear === 2 ? 2 : 1, !!opts.male); let baseN = nrm; // normals of the skin without its fine relief: the cloth is laid over that smooth surface
         if (relief) { const sm = Float32Array.from(all.subarray(0, nAll * 3)); for (let i = 0; i < nAll * 3; i++) sm[i] -= relief[i]; baseN = smoothNormals(sm, tris, nAll); }
         wearCarve(W, all, nrm, P, relief, baseN); nrm = smoothNormals(all, tris, nAll); W.tucked = 0; wearMesh = wearBuild(W, all, nrm, relief, baseN); if (W.tucked) nrm = smoothNormals(all, tris, nAll); wearMesh.tucked = W.tucked; }
       const mesh = { pos: Array.from(all), nrm: Array.from(nrm), tris: Array.from(tris), mask: Array.from(tmask) };
@@ -1508,12 +1531,14 @@
     return Q;
   }
   // JIS bra sizing from the bust/underbust difference (A = 10 cm, 2.5 cm a step) and the band rounded to 5 cm
-  function sizes(meas, heightCm) {
-    const k = (heightCm || REF_HEIGHT) / REF_HEIGHT * 10, B = meas.bust * k, U = meas.under * k, W = meas.waist * k, H = meas.hip * k;
+  // The male body stands 1.088 times as tall as the female one in the model's own units, so its reference height is 177 cm.
+  const REF_HEIGHT_M = 177;
+  function sizes(meas, heightCm, male) {
+    const ref = male ? REF_HEIGHT_M : REF_HEIGHT, k = (heightCm || ref) / ref * 10, B = meas.bust * k, U = meas.under * k, W = meas.waist * k, H = meas.hip * k;
     const i = Math.round((B - U - 10) / 2.5), L = 'ABCDEFGHIJKLMNO';
     return { bust: B, under: U, waist: W, hip: H, diff: B - U, cup: i < -1 ? 'AAA' : i === -1 ? 'AA' : i < L.length ? L[i] : L[L.length - 1] + '+', band: Math.round(U / 5) * 5 };
   }
   const REF_HEIGHT = 163; // cm: nominal standing height of the base figure
-  const api = { natural, sizes, REF_HEIGHT, createCloth, headFrame, mergeMeshes, POSE_KEYS, GROUPS, PARAMS, defaults, loadData, targetWeights, morph, buildSubdiv, clipPlane, createBuilder, toSTL, encode, decode };
+  const api = { natural, sizes, REF_HEIGHT, REF_HEIGHT_M, MALE_KEYS, createCloth, headFrame, mergeMeshes, POSE_KEYS, GROUPS, PARAMS, FEMALE_KEYS, defaults, loadData, targetWeights, morph, buildSubdiv, clipPlane, createBuilder, toSTL, encode, decode };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Torso = api;
 })(typeof self !== 'undefined' ? self : this);

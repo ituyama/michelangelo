@@ -221,14 +221,14 @@
   const LITE = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600; // phones and tablets get a lighter mesh
   // plaster is the starting material; a share code always names its material, and an old code without one means Carrara (0)
   const MAT_DEFAULT = Math.max(0, MAT_LIST.findIndex((m) => m[0] === '石膏'));
-  const state = { wear: 0, wearCol: 0, P: T.defaults(), plinth: true, mat: MAT_DEFAULT, head: 1, fine: LITE ? 2 : 3, natural: true, duo: false, height: T.REF_HEIGHT, meas: null, focus: false, yaw: 0.45, pitch: 0.08, dist: 0, mesh: null, center: [0, 0, 0], radius: 5 };
+  const state = { male: 0, wear: 0, wearCol: 0, P: T.defaults(), plinth: true, mat: MAT_DEFAULT, head: 1, fine: LITE ? 2 : 3, natural: true, duo: false, height: T.REF_HEIGHT, meas: null, focus: false, yaw: 0.45, pitch: 0.08, dist: 0, mesh: null, center: [0, 0, 0], radius: 5 };
   let MODEL = null;
   let builders = null, dirtyGeo = 0, dirtyDraw = true, settleTimer = 0;
   const rig = (v, yaw) => { const c = Math.cos(yaw), s = Math.sin(yaw); return norm([v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c]); };
 
   // The fine mesh is built in a worker when one is available; the page shows the quick preview meanwhile.
   let worker = null, workerReady = false, buildSeq = 0, inFlight = 0, wantFinal = false, fineBuilder = null;
-  const buildOpts = () => ({ plinth: state.plinth, head: state.head, free: !state.natural, wear: state.wear });
+  const buildOpts = () => ({ plinth: state.plinth, head: state.head, free: !state.natural, wear: state.wear, male: state.male });
   const CLOTH = [[.012, .006, .69], [.018, .018, .024], [.86, .86, .84]]; // ink blue, black, white
   const fine = () => fineBuilder || (fineBuilder = T.createBuilder(MODEL, 2, state.fine));
   function startWorker(meta, buf) {
@@ -276,7 +276,7 @@
     }
     $('#stat').textContent = `${((m.tris.length + (m.veil ? cloth.mesh().tris.length : 0)) / 3).toLocaleString()} ポリゴン`;
     if (level === 1) { // tape measurements are taken on the same body standing straight
-      state.meas = builders[0].build(Object.assign({}, state.P, Object.fromEntries(T.POSE_KEYS.map((k) => [k, 0]))), { measure: true, free: !state.natural }).meas;
+      state.meas = builders[0].build(Object.assign({}, state.P, Object.fromEntries(T.POSE_KEYS.map((k) => [k, 0]))), { measure: true, free: !state.natural, male: state.male }).meas;
       showSizes();
     }
     $('#sizes').classList.toggle('stale', level !== 1);
@@ -284,9 +284,9 @@
   }
   function showSizes() {
     if (!state.meas) return;
-    const z = T.sizes(state.meas, state.height), f = (v) => v.toFixed(1);
+    const z = T.sizes(state.meas, state.height, state.male), f = (v) => v.toFixed(1);
     $('#sz-b').textContent = f(z.bust); $('#sz-w').textContent = f(z.waist); $('#sz-h').textContent = f(z.hip);
-    $('#sz-cup').textContent = z.cup + z.band;
+    $('#sz-cup').textContent = state.male ? '' : z.cup + z.band;
     $('#sz-sub').textContent = `アンダー ${f(z.under)} cm ・ トップとの差 ${f(z.diff)} cm`;
   }
 
@@ -300,7 +300,7 @@
     const box = $('#people'), list = $('#people-list'), note = $('#people-note');
     box.hidden = false;
     if (!PEOPLE) { note.textContent = '読み込み中…'; try { PEOPLE = window.__PEOPLE__ || await fetch('people.json').then((r) => r.json()); } catch (e) { note.textContent = 'データを読み込めませんでした。'; return; } }
-    const z = T.sizes(state.meas, state.height), cup = z.cup === 'AA' ? -1 : CUPS.indexOf(z.cup), W = z.waist + PROFILE_SHIFT.waist, H = z.hip + PROFILE_SHIFT.hip;
+    const z = T.sizes(state.meas, state.height, state.male), cup = z.cup === 'AA' ? -1 : CUPS.indexOf(z.cup), W = z.waist + PROFILE_SHIFT.waist, H = z.hip + PROFILE_SHIFT.hip;
     const scored = [];
     for (const r of PEOPLE.rows) {
       let d = Math.pow((r[2] - z.bust) / 4, 2) + Math.pow((r[3] - W) / 3, 2) + Math.pow((r[4] - H) / 4, 2);
@@ -447,7 +447,7 @@
     clearTimeout(settleTimer);
     settleTimer = setTimeout(() => { dirtyGeo = 2; syncHash(); }, 140);
   }
-  const code = () => [T.encode(state.P), 'mat=' + state.mat, state.head !== 1 ? 'head=' + state.head : '', state.wear ? 'wear=' + state.wear : '', state.wear && state.wearCol ? 'wc=' + state.wearCol : '', state.height !== T.REF_HEIGHT ? 'ht=' + state.height : '', state.natural ? '' : 'nat=0'].filter(Boolean).join('&');
+  const code = () => [T.encode(state.P), 'mat=' + state.mat, state.head !== 1 ? 'head=' + state.head : '', state.male ? 'male=1' : '', state.wear ? 'wear=' + state.wear : '', state.wear && state.wearCol ? 'wc=' + state.wearCol : '', state.height !== T.REF_HEIGHT ? 'ht=' + state.height : '', state.natural ? '' : 'nat=0'].filter(Boolean).join('&');
   function applyCode(str) {
     const m = /(?:^|&)mat=(\d+)/.exec(str || ''), i = m ? +m[1] : 0;
     state.mat = MAT_DEFAULT; $('#mat').value = state.mat; // plaster only: a material named in an older code is ignored
@@ -455,6 +455,7 @@
     state.natural = !/(?:^|&)nat=0/.test(str || ''); $('#natural').checked = state.natural;
     const hm = /(?:^|&)head=([0-3])/.exec(str || ''); state.head = hm ? +hm[1] : 1; $('#head').value = state.head;
     const wm = /(?:^|&)wear=([0-2])/.exec(str || ''), wc = /(?:^|&)wc=([0-2])/.exec(str || ''); state.wear = wm ? +wm[1] : 0; state.wearCol = wc ? +wc[1] : 0; $('#wear').value = state.wear; $('#wearcol').value = state.wearCol;
+    useSex(/(?:^|&)male=1/.test(str || '') ? 1 : 0);
     setParams(T.decode(str));
   }
   // Every settled change is a step in the history; undo and redo walk it.
@@ -505,9 +506,11 @@
         inp.addEventListener('input', () => { state.P[p.key] = parseFloat(inp.value); show(); clearChips(chips); touchGeo(); });
         inp.addEventListener('dblclick', () => reset());
         val.addEventListener('click', (e) => { e.preventDefault(); reset(); });
+        if (T.FEMALE_KEYS.includes(p.key)) row.classList.add('fonly'); if (T.MALE_KEYS.includes(p.key)) row.classList.add('monly');
         row.append(name, inp, val); row.dataset.find = (p.label + ' ' + g.title + ' ' + (p.lo || '') + ' ' + (p.hi || '')).toLowerCase(); det.appendChild(row);
         inputs[p.key] = { inp, show };
       }
+      if (g.items.every((p) => T.FEMALE_KEYS.includes(p.key))) det.classList.add('fonly'); if (g.items.every((p) => T.MALE_KEYS.includes(p.key))) det.classList.add('monly');
       host.appendChild(det);
     });
     // filter the sliders by name, as property panels in 3D tools do
@@ -534,6 +537,29 @@
     '中年': { age: 0.35, muscle: 0.3, weight: 0.62, firmness: 0.2, breastSag: 0.5, stomachTone: -0.5, bellySag: 0.55, bellyRoll: 0.45, loveHandle: 0.45, backRoll: 0.45, buttSag: 0.6 },
     '標準': {},
   };
+  // the male body: a small flat nipple by default, and its own figures
+  // Measured on men: areola about 26 mm across and wider than tall (27:20), nipple about 7 mm.
+  const M_NIP = { areolaSize: 0.12, areolaOval: 0.35, areolaPuff: 0.03, areolaBumps: 0.15, nippleSize: 0.08, nippleHeight: 0.12 };
+  const PRESETS_M = {
+    'ダビデ': { muscle: 0.68, weight: 0.3, proportion: 0.9, shoulder: 0.15, vshape: 0.25, mTrapezoid: 0.3, pecLine: 0.5, pecs: 0.25, stomachTone: 0.5, abs: 0.45, vline: 0.5, serratus: 0.3, collar: 0.35, backMuscle: 0.3 },
+    'ヘラクレス': { muscle: 1, weight: 0.38, proportion: 0.8, neck: 0.5, pecLine: 0.7, mRect: 0.2, shoulder: 0.5, torsoD: 0.3, vshape: 0.4, pecs: 0.8, delts: 0.8, lats: 0.7, armMuscle: 0.8, thighMuscle: 0.8, stomachTone: 0.6, abs: 0.7, vline: 0.5, serratus: 0.5, backMuscle: 0.7 },
+    'アスリート': { muscle: 0.8, weight: 0.2, proportion: 0.85, mInvTri: 0.3, pecLine: 0.6, shoulder: 0.25, vshape: 0.35, delts: 0.4, lats: 0.4, stomachTone: 0.8, pelvisTone: 0.4, abs: 0.7, vline: 0.6, serratus: 0.45, backMuscle: 0.45, collar: 0.4 },
+    'ビルダー': { muscle: 1, weight: 0.1, proportion: 0.7, neck: 0.6, mInvTri: 0.5, pecLine: 1, shoulder: 0.6, vshape: 0.7, pecs: 1, delts: 1, lats: 1, armMuscle: 1, thighMuscle: 1, stomachTone: 1, pelvisTone: 1, abs: 1, vline: 0.8, serratus: 0.7, backMuscle: 0.9, collar: 0.4, veins: 0.4 },
+    'スリム': { muscle: 0.4, weight: 0.14, mColumn: 0.5, neck: -0.2, stomachTone: 0.3, collar: 0.6, ribs: 0.4, hipBone: 0.45, scapula: 0.5, abs: 0.2 },
+    'がっしり': { muscle: 0.7, weight: 0.62, neck: 0.5, mRect: 0.4, shoulder: 0.4, torsoW: 0.3, torsoD: 0.3, pecs: 0.3, belly: 0.1, waist: 0.3 },
+    'ぽっちゃり': { muscle: 0.3, weight: 0.75, mApple: 0.4, stomachTone: -0.5, belly: 0.25, bellySag: 0.3, bellyRoll: 0.35, loveHandle: 0.5, backRoll: 0.3, armFat: 0.3, thighFat: 0.2 },
+    '中年': { age: 0.35, muscle: 0.35, weight: 0.64, stomachTone: -0.6, belly: 0.3, bellySag: 0.4, loveHandle: 0.5, backRoll: 0.35, buttSag: 0.4 },
+    '標準': {},
+  };
+  for (const k in PRESETS_M) PRESETS_M[k] = Object.assign({}, M_NIP, PRESETS_M[k]);
+  const presets = () => state.male ? PRESETS_M : PRESETS;
+  function useSex(v) { // which body the sliders shape; the caller sets the sliders
+    state.male = v ? 1 : 0; document.body.classList.toggle('male', !!state.male); const sx = $('#sex'); if (sx) sx.value = state.male;
+    const ph = $('#presets'); if (ph && ph.dataset.sex !== String(state.male)) { ph.dataset.sex = String(state.male); ph.textContent = '';
+      for (const [name, over] of Object.entries(presets())) { const b = document.createElement('button'); b.textContent = name;
+        b.onclick = () => { setParams(Object.assign(T.defaults(), keep(), over)); clearChips(['#presets', '#busts']); b.classList.add('on'); }; ph.appendChild(b); } }
+    previewKey = ''; syncPick();
+  }
   const POSES = {
     '直立': {},
     'コントラポスト': { contra: 0.9, twist: -0.35, legR: 0.3, armL: -1, armR: -1 },
@@ -562,11 +588,9 @@
   const keep = () => Object.fromEntries(['cutNeck', 'cutArm', 'cutThigh'].concat(T.POSE_KEYS).map((k) => [k, state.P[k]]));
   function wire() {
     const ph = $('#presets'), pick = (b, groups) => { clearChips(groups); b.classList.add('on'); };
-    for (const [name, over] of Object.entries(PRESETS)) {
-      const b = document.createElement('button'); b.textContent = name;
-      b.onclick = () => { setParams(Object.assign(T.defaults(), keep(), over)); pick(b, ['#presets', '#busts']); };
-      ph.appendChild(b);
-    }
+    useSex(state.male);
+    $('#sex').onchange = (e) => { const v = +e.target.value; if (v === state.male) return; useSex(v); if (state.height === (v ? T.REF_HEIGHT : T.REF_HEIGHT_M)) { state.height = v ? T.REF_HEIGHT_M : T.REF_HEIGHT; $('#stature').value = state.height; } // a new body starts from that body's first figure, in the same pose
+      const first = Object.keys(presets())[0]; setParams(Object.assign(T.defaults(), keep(), presets()[first])); clearChips(['#presets', '#busts']); for (const b of ph.children) if (b.textContent === first) b.classList.add('on'); };
     for (const [name, over] of Object.entries(POSES)) {
       const b = document.createElement('button'); b.textContent = name;
       b.onclick = () => { setParams(Object.assign({}, state.P, Object.fromEntries(T.POSE_KEYS.map((k) => [k, 0])), over)); pick(b, ['#poses']); };
@@ -581,7 +605,8 @@
       const P = T.defaults(), r = (a, b) => a + Math.random() * (b - a);
       for (const p of T.PARAMS) {
         if (p.kind === 'cut' || p.key === 'age' || T.POSE_KEYS.includes(p.key)) continue;
-        if (p.key.startsWith('s')) { if (p.kind === 'uni' && p.t) { P[p.key] = Math.random() < 0.25 ? r(0.2, 0.8) : 0; continue; } }
+        if (T.MALE_KEYS.includes(p.key) !== !!state.male && (T.MALE_KEYS.includes(p.key) || T.FEMALE_KEYS.includes(p.key))) continue; // the other body's sliders stay at rest
+        if (p.key.startsWith('s') || /^m[A-Z]/.test(p.key)) { if (p.kind === 'uni' && p.t) { P[p.key] = Math.random() < 0.25 ? r(0.2, 0.8) : 0; continue; } }
         P[p.key] = p.kind === 'bi' ? (Math.random() < 0.5 ? 0 : r(-0.7, 0.7)) : p.def === 0 ? (Math.random() < 0.2 ? r(0.2, 0.7) : 0) : r(0.1, 0.9);
       }
       setParams(Object.assign(P, keep())); clearChips(['#presets', '#busts']);
@@ -739,11 +764,11 @@
   const HEADS = { 'ヴェール': 1, '卵形': 2, '球': 3, 'なし': 0 };
   function askPrompt(text) {
     const table = T.GROUPS.map((g) => `## ${g.title}\n` + g.items.map((p) => `${p.key} | ${p.label} | ${p.kind === 'bi' ? '-100..100' : '0..100'} | ${shown(p, state.P[p.key])}${p.lo ? ` | ${p.lo} ← → ${p.hi}` : ''}`).join('\n')).join('\n');
-    const z = state.meas ? T.sizes(state.meas, state.height) : null;
+    const z = state.meas ? T.sizes(state.meas, state.height, state.male) : null;
     return `あなたは3Dトルソ造形ツール「Michelangelo」の操作係です。古典彫刻風の成人女性のトルソ(顔・手足なし)を、スライダーで造形します。ユーザーの言葉の指示を、下の設定の変更に置き換えてください。
 
 出力はJSONオブジェクト1つだけです。前後に文章やコードブロックを付けないでください。
-{"params":{"<key>":<数値>},"preset":<体型名かnull>,"pose":<ポーズ名かnull>,"bust":<胸のタイプ名かnull>,"head":<"ヴェール"|"卵形"|"球"|"なし"|null>,"swimwear":<"なし"|"マイクロビキニ"|"ビキニ"|null>,"swimwearColor":<"青"|"黒"|"白"|null>,"plinth":<true|false|null>,"view":<視点名かnull>,"reply":"<何をしたかを日本語で1文>"}
+{"params":{"<key>":<数値>},"preset":<体型名かnull>,"pose":<ポーズ名かnull>,"sex":<"女性"|"男性"|null>,"bust":<胸のタイプ名かnull>,"head":<"ヴェール"|"卵形"|"球"|"なし"|null>,"swimwear":<"なし"|"マイクロビキニ"|"ビキニ"|null>,"swimwearColor":<"青"|"黒"|"白"|null>,"plinth":<true|false|null>,"view":<視点名かnull>,"reply":"<何をしたかを日本語で1文>"}
 
 ルール:
 - params には変える項目だけを入れる。値は表の範囲の数値で、表の「今の値」と同じ目盛り。
@@ -753,13 +778,13 @@
 - 造形と関係のない指示や、実在の人物の体を再現する指示には、何も変えず(params は空)、reply で短く理由を伝える。
 
 選べる名前:
-体型: ${Object.keys(PRESETS).join('、')}
+体型: ${Object.keys(presets()).join('、')}
 ポーズ: ${Object.keys(POSES).join('、')}
 胸のタイプ: ${Object.keys(BUSTS).join('、')}
 素材は石膏のみで、変えられません。
 視点: ${[...document.querySelectorAll('[data-view]')].map((b) => b.textContent).join('、')}
 
-今の状態: 水着=${WEARS[state.wear]}(${WEAR_COLS[state.wearCol]})、頭=${Object.keys(HEADS).find((k) => HEADS[k] === state.head)}、台座=${state.plinth ? 'あり' : 'なし'}${z ? `、B${z.bust.toFixed(0)} W${z.waist.toFixed(0)} H${z.hip.toFixed(0)} ${z.cup}カップ(身長${state.height}cm)` : ''}
+今の状態: 体=${state.male ? '男性' : '女性'}(体を切り替えると体型は選べる名前が変わる。男性では胸の大きさ・形と「胸のタイプ」は使えない)、水着=${WEARS[state.wear]}(${WEAR_COLS[state.wearCol]})、頭=${Object.keys(HEADS).find((k) => HEADS[k] === state.head)}、台座=${state.plinth ? 'あり' : 'なし'}${z ? `、B${z.bust.toFixed(0)} W${z.waist.toFixed(0)} H${z.hip.toFixed(0)} ${z.cup}カップ(身長${state.height}cm)` : ''}
 
 設定の表(key | 名前 | 範囲 | 今の値 | 小さい側 ← → 大きい側):
 ${table}
@@ -769,7 +794,8 @@ ${talk.length ? '\nこれまでの指示と結果:\n' + talk.slice(-6).map((t, i
   function applyCommand(o) { // o: the parsed answer. Unknown names and keys are ignored; values are clamped.
     let P = Object.assign({}, state.P), n = 0; const D = T.defaults(), marks = [];
     const byText = (id, name) => [...document.querySelectorAll(id + ' button')].find((b) => b.textContent === name);
-    if (PRESETS[o.preset]) { P = Object.assign(T.defaults(), keep(), PRESETS[o.preset]); marks.push(['#presets', o.preset]); n++; }
+    if ((o.sex === '男性' || o.sex === '女性') && (o.sex === '男性' ? 1 : 0) !== state.male) { useSex(o.sex === '男性' ? 1 : 0); const first = Object.keys(presets())[0]; P = Object.assign(T.defaults(), keep(), presets()[first]); n++; }
+    if (presets()[o.preset]) { P = Object.assign(T.defaults(), keep(), presets()[o.preset]); marks.push(['#presets', o.preset]); n++; }
     if (POSES[o.pose]) { Object.assign(P, Object.fromEntries(T.POSE_KEYS.map((k) => [k, 0])), POSES[o.pose]); marks.push(['#poses', o.pose]); n++; }
     if (BUSTS[o.bust]) { Object.assign(P, Object.fromEntries(BUST_KEYS.map((k) => [k, D[k]])), BUSTS[o.bust]); marks.push(['#busts', o.bust]); n++; }
     const touched = new Set();
@@ -790,12 +816,12 @@ ${talk.length ? '\nこれまでの指示と結果:\n' + talk.slice(-6).map((t, i
     if (who === 'me') m.textContent = text; else { const d = document.createElement('div'); d.className = 'say'; d.textContent = text; m.appendChild(d); }
     log.appendChild(m); log.scrollTop = log.scrollHeight; return m;
   }
-  const snap = () => ({ P: Object.assign({}, state.P), mat: state.mat, head: state.head, plinth: state.plinth, wear: state.wear, wearCol: state.wearCol });
+  const snap = () => ({ P: Object.assign({}, state.P), mat: state.mat, head: state.head, plinth: state.plinth, wear: state.wear, wearCol: state.wearCol, male: state.male });
   function changes(a, b) { // short labels for what an answer changed
     const out = [];
     if (a.mat !== b.mat) out.push('素材 ' + MAT_LIST[b.mat][0]);
     if (a.head !== b.head) out.push('頭 ' + Object.keys(HEADS).find((k) => HEADS[k] === b.head));
-    if (a.wear !== b.wear) out.push('水着 ' + WEARS[b.wear]); if (a.wearCol !== b.wearCol) out.push('水着の色 ' + WEAR_COLS[b.wearCol]);
+    if (a.male !== b.male) out.push(b.male ? '男性の体' : '女性の体'); if (a.wear !== b.wear) out.push('水着 ' + WEARS[b.wear]); if (a.wearCol !== b.wearCol) out.push('水着の色 ' + WEAR_COLS[b.wearCol]);
     if (a.plinth !== b.plinth) out.push('台座 ' + (b.plinth ? 'あり' : 'なし'));
     for (const p of T.PARAMS) { const x = shown(p, a.P[p.key]), y = shown(p, b.P[p.key]); if (x !== y) out.push(`${p.label} ${x} → ${y}`); }
     return out;
@@ -964,7 +990,7 @@ ${talk.length ? '\nこれまでの指示と結果:\n' + talk.slice(-6).map((t, i
     const disp = '"Barlow Condensed", "Arial Narrow", sans-serif', by = H - m;
     g.fillStyle = 'rgba(26,17,217,.22)'; g.fillRect(m, by - 122, W - 2 * m, 2);
     let x = m; g.textBaseline = 'alphabetic';
-    for (const [lab, id] of [['B', '#sz-b'], ['W', '#sz-w'], ['H', '#sz-h'], ['BRA', '#sz-cup']]) {
+    for (const [lab, id] of [['B', '#sz-b'], ['W', '#sz-w'], ['H', '#sz-h'], ['BRA', '#sz-cup']].slice(0, state.male ? 3 : 4)) {
       const v = $(id).textContent; g.font = '500 20px ' + disp; g.fillStyle = DIM; try { g.letterSpacing = '2px'; } catch (e) { /* older browsers */ } g.fillText(lab, x, by - 72);
       g.font = '400 66px ' + disp; g.fillStyle = INK; try { g.letterSpacing = '0px'; } catch (e) { /* older browsers */ } g.fillText(v, x, by); x += Math.max(g.measureText(v).width, 60) + 48;
     }
