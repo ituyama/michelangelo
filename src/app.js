@@ -634,7 +634,7 @@
     $('#share-top').onclick = () => $('#share').click();
     $('#go-export').onclick = () => document.querySelector('#tabs button[data-tab=bottom]').click();
     $('#home').onclick = () => canvas.dispatchEvent(new Event('dblclick'));
-    $('#shot').onclick = () => picture();
+    $('#shot').onclick = () => picture(); startSite();
     $('#post').onclick = postWork; $('#post-title').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) postWork(); });
     for (const b of document.querySelectorAll('#g-sort button')) b.onclick = () => { gSort = b.dataset.s; for (const o of document.querySelectorAll('#g-sort button')) o.classList.toggle('on', o === b); renderGallery(); };
     if (hosted) Promise.all([window.claude.use('db'), window.claude.use('user')]).then(async ([d, u]) => {
@@ -643,7 +643,7 @@
     $('#pic-copy').onclick = copyPic; $('#pic-close').onclick = closePic;
     $('#pic-save').onclick = async () => { if (picBlob) { await saveFile(picBlob, 'michelangelo.png', '画像を保存しました'); } };
     $('#pic').addEventListener('click', (e) => { if (e.target.id === 'pic') closePic(); });
-    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#pic').hidden) closePic(); });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#pic').hidden) closePic(); if (e.key === 'Escape' && !$('#pub').hidden) closePublish(); });
     syncPick();
     sel.onchange = (e) => { state.mat = +e.target.value; dirtyDraw = true; syncHash(); };
     $('#share').onclick = async () => {
@@ -906,6 +906,38 @@ ${talk.length ? '\nこれまでの指示と結果:\n' + talk.slice(-6).map((t, i
       if (!snap.metadata.fromCache) { gLive = true; clearTimeout(slow); } renderGallery();
     }, dead);
     db.collection('likes').onSnapshot((snap) => { gLikes.clear(); for (const d of snap.docs) gLikes.set(d.id, d.data() || {}); renderGallery(); }, () => {});
+  }
+
+  // ------------------------------------------------------------ publishing (the site outside Claude)
+  // On the hosted site, a piece can be posted to the public gallery: its share code and a portrait at the current angle.
+  let site = null, pubImage = null, pubBusy = false;
+  async function startSite() {
+    if (hosted || !/^https?:$/.test(location.protocol)) return;
+    try { const r = await fetch('/api/me', { credentials: 'same-origin' }); if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) return; site = await r.json(); } catch (e) { return; }
+    document.body.classList.add('site'); $('#site-home').hidden = false; $('#publish').hidden = false; $('#go-export').classList.remove('primary');
+    $('#publish').onclick = openPublish; $('#pub-close').onclick = closePublish; $('#pub-go').onclick = publish;
+    $('#pub').addEventListener('click', (e) => { if (e.target === $('#pub')) closePublish(); });
+    $('#pub-title').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) publish(); e.stopPropagation(); });
+  }
+  function closePublish() { $('#pub').hidden = true; pubImage = null; }
+  function openPublish() {
+    if (!site.user) { // sign in first, and come back to this same body
+      if (!site.login && !site.dev) { flash('ログインは準備中です'); return; }
+      location.href = (site.dev ? '/auth/dev?back=' : '/auth/x/login?back=') + encodeURIComponent('/make#' + code()); return;
+    }
+    draw(false, { w: 1440, h: 1800 });
+    const cv = document.createElement('canvas'); cv.width = 800; cv.height = 1000; const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(canvas, 0, 0, 800, 1000); dirtyDraw = true;
+    const w = cv.toDataURL('image/webp', 0.84); pubImage = w.startsWith('data:image/webp') ? w : cv.toDataURL('image/jpeg', 0.84);
+    $('#pub-img').src = pubImage; $('#pub').hidden = false; $('#pub-title').focus();
+  }
+  async function publish() {
+    if (pubBusy || !pubImage) return; pubBusy = true; $('#pub-go').disabled = true;
+    try {
+      const r = await fetch('/api/works', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: $('#pub-title').value.trim().slice(0, 40), code: code(), image: pubImage }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { flash(d.error === 'login' ? 'ログインが切れました。もう一度ログインしてください' : d.error === 'slow_down' ? '今日の投稿数の上限です' : d.error === 'too_many_works' ? '投稿数の上限です。どれかを削除してください' : '公開できませんでした'); return; }
+      location.href = '/w/' + d.id;
+    } catch (e) { flash('通信できませんでした'); } finally { pubBusy = false; $('#pub-go').disabled = false; }
   }
 
   // ------------------------------------------------------------ share picture

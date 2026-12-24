@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Michelangelo</title>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<main>
+  <div class="note" id="note">読み込んでいます…</div>
+  <div class="work" id="work" hidden>
+    <div class="pic"><img id="pic" alt=""></div>
+    <div>
+      <h2 id="title"></h2>
+      <div id="by"></div>
+      <div class="acts">
+        <button class="btn" id="like" aria-label="いいね"></button>
+        <a class="btn primary" id="open"></a>
+      </div>
+      <div class="sub">
+        <button class="btn quiet" id="copy"></button>
+        <a class="btn quiet" id="xpost" target="_blank" rel="noopener">Xでシェア</a>
+        <button class="btn quiet" id="report">通報</button>
+        <button class="btn quiet" id="del" hidden>削除</button>
+      </div>
+      <div class="cap">コメント <span id="ccount"></span></div>
+      <div id="comments"></div>
+      <form class="say" id="say" hidden>
+        <textarea id="body" maxlength="280" placeholder="コメントを書く" required></textarea>
+        <div class="row"><span id="left">280</span><button class="btn primary" type="submit">送信</button></div>
+      </form>
+      <div id="signin" hidden style="margin-top:14px"><a class="btn" id="signin-a">Xでログインしてコメント</a></div>
+    </div>
+  </div>
+</main>
+<script src="/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { $, el, icon, api, toast, who, avatar, ago, header, state, loginUrl } = Site;
+  const id = (/^\/w\/([A-Za-z0-9_-]{6,20})$/.exec(location.pathname) || [])[1];
+  let work = null;
+  const needLogin = () => { if (state.user) return false; if (state.login || state.dev) location.href = loginUrl(); else toast('ログインは準備中です'); return true; };
+  function paintLike() { const b = $('#like'); b.textContent = ''; b.append(icon('heart'), String(work.likes)); b.classList.toggle('on', !!work.liked); }
+  function comment(c) {
+    const x = (c.mine || work.mine || (state.user && state.user.admin)) ? el('button', { class: 'btn quiet x', text: '削除', onclick: async () => { if (!confirm('このコメントを削除しますか?')) return; try { await api('/api/comments/' + c.id, { method: 'DELETE' }); row.remove(); count(-1); } catch (e) { toast(e.text); } } })
+      : el('button', { class: 'btn quiet x', text: '通報', onclick: () => report('comment', c.id) });
+    const name = el('a', { href: '/u/' + encodeURIComponent(c.by.username) }, el('b', { text: c.by.name || c.by.username }));
+    const row = el('div', { class: 'cm' }, avatar(c.by), el('div', null, el('div', { class: 'h' }, name, el('span', { text: ago(c.t) }), x), el('p', { text: c.body })));
+    return row;
+  }
+  let n = 0; function count(d) { n += d; $('#ccount').textContent = n ? String(n) : ''; }
+  async function report(kind, target) {
+    if (needLogin()) return; const reason = prompt('通報の理由(任意)'); if (reason === null) return;
+    try { await api('/api/report', { method: 'POST', body: { kind, id: target, reason } }); toast('通報を受け付けました'); } catch (e) { toast(e.text); }
+  }
+  async function start() {
+    await header();
+    if (!id) { $('#note').textContent = '作品が見つかりませんでした。'; return; }
+    try { work = (await api('/api/works/' + id)).work; } catch (e) { $('#note').textContent = e.code === 'not_found' ? '作品が見つかりませんでした。削除されたか、非公開になっています。' : '作品を読み込めませんでした。'; return; }
+    $('#note').hidden = true; $('#work').hidden = false;
+    $('#pic').src = work.image; $('#pic').alt = work.title || '無題'; $('#title').textContent = work.title || '無題';
+    $('#by').append(who(work.by, true), el('small', { style: 'margin-left:10px;color:var(--dim)', text: ago(work.t) }));
+    paintLike();
+    $('#like').onclick = async () => { if (needLogin()) return; try { const d = await api('/api/works/' + id + '/like', { method: work.liked ? 'DELETE' : 'POST', body: {} }); work.likes = d.likes; work.liked = d.liked; paintLike(); } catch (e) { toast(e.text); } };
+    $('#open').href = '/make#' + work.code; $('#open').append(icon('open'), 'この体を開いて作り変える');
+    $('#copy').append(icon('link'), 'リンクをコピー'); $('#copy').onclick = async () => { try { await navigator.clipboard.writeText(location.origin + '/w/' + id); toast('リンクをコピーしました'); } catch (e) { toast('コピーできませんでした'); } };
+    $('#xpost').href = 'https://x.com/intent/post?' + new URLSearchParams({ url: location.origin + '/w/' + id, text: (work.title || '無題') + ' | Michelangelo' });
+    $('#report').onclick = () => report('work', id);
+    if (work.mine || (state.user && state.user.admin)) { $('#del').hidden = false; $('#report').hidden = !!work.mine; $('#del').onclick = async () => { if (!confirm('この作品を削除しますか?コメントも消えます。')) return; try { await api('/api/works/' + id, { method: 'DELETE' }); location.href = '/'; } catch (e) { toast(e.text); } }; }
+    if (state.user) $('#say').hidden = false; else { $('#signin').hidden = false; const a = $('#signin-a'); if (state.login || state.dev) a.href = loginUrl(); else { a.textContent = 'コメントはログイン準備中です'; a.style.opacity = .45; } }
+    $('#body').oninput = () => { $('#left').textContent = String(280 - $('#body').value.length); };
+    $('#say').onsubmit = async (e) => { e.preventDefault(); const t = $('#body').value.trim(); if (!t) return; const b = $('#say button'); b.disabled = true;
+      try { const d = await api('/api/works/' + id + '/comments', { method: 'POST', body: { body: t } }); $('#comments').append(comment(d.comment)); count(1); $('#body').value = ''; $('#left').textContent = '280'; } catch (er) { toast(er.text); } finally { b.disabled = false; } };
+    try { const d = await api('/api/works/' + id + '/comments'); for (const c of d.comments) $('#comments').append(comment(c)); count(d.comments.length); if (!d.comments.length) $('#comments').append(el('div', { class: 'note', id: 'nocm', style: 'padding:14px 0;text-align:left', text: 'まだコメントはありません。' })); } catch (e) { /* the piece still shows */ }
+    new MutationObserver(() => { const z = $('#nocm'); if (z && $('#comments').children.length > 1) z.remove(); }).observe($('#comments'), { childList: true });
+  }
+  start();
+})();
+</script>
+</body>
+</html>

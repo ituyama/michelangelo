@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Michelangelo</title>
+<meta property="og:title" content="Michelangelo">
+<meta property="og:site_name" content="Michelangelo">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<main>
+  <div class="head">
+    <div><h2 id="h">みんなの作品</h2><p id="sub">つくった体を公開して、コメントしあう場所。</p></div>
+    <div class="seg" id="sort"><button type="button" data-s="new" class="on">新着</button><button type="button" data-s="top">人気</button></div>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="note" id="note">読み込んでいます…</div>
+  <div class="more"><button class="btn" id="more" hidden>もっと見る</button></div>
+</main>
+<footer>作品は彫刻としての人体です。実在の人物を再現した作品や、その名前を付けた投稿はしないでください。</footer>
+<script src="/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { $, el, icon, api, who, header } = Site;
+  const m = /^\/u\/([A-Za-z0-9_]{1,30})$/.exec(location.pathname), by = m ? m[1] : null;
+  let sort = 'new', next = 0, busy = false, run = 0;
+  if (by) { $('#h').textContent = '@' + by; $('#sub').textContent = 'この人の作品'; document.title = '@' + by + ' | Michelangelo'; }
+  function card(w) {
+    const th = el('a', { class: 'th', href: '/w/' + w.id }); const img = el('img', { alt: w.title || '無題', loading: 'lazy' }); img.src = w.image; th.append(img);
+    const cnt = (id, n) => el('span', { class: 'cnt' }, icon(id), String(n));
+    return el('div', { class: 'card' }, th, el('div', { class: 't', text: w.title || '無題' }), el('div', { class: 'm' }, who(w.by, true), el('span', null, cnt('heart', w.likes), cnt('talk', w.comments))));
+  }
+  async function load(reset) {
+    if (busy && !reset) return; busy = true; const my = ++run;
+    if (reset) { next = 0; $('#grid').textContent = ''; $('#note').hidden = false; $('#note').textContent = '読み込んでいます…'; $('#more').hidden = true; }
+    try {
+      const d = await api('/api/works?sort=' + sort + '&offset=' + next + (by ? '&by=' + encodeURIComponent(by) : '')); if (my !== run) return;
+      for (const w of d.works) $('#grid').append(card(w));
+      next = d.next; $('#more').hidden = d.next == null;
+      const empty = !$('#grid').children.length; $('#note').hidden = !empty; if (empty) $('#note').textContent = by ? 'まだ作品がありません。' : 'まだ作品がありません。「つくる」から最初の1つを公開してみてください。';
+    } catch (e) { if (my === run) { $('#note').hidden = false; $('#note').textContent = '作品を読み込めませんでした。'; } }
+    finally { if (my === run) busy = false; }
+  }
+  $('#sort').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.dataset.s === sort) return; sort = b.dataset.s; for (const x of $('#sort').children) x.classList.toggle('on', x === b); load(true); };
+  $('#more').onclick = () => load(false);
+  header(); load(true);
+})();
+</script>
+</body>
+</html>

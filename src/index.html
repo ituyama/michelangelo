@@ -102,6 +102,12 @@
   #pic { position: fixed; inset: 0; z-index: 10; background: rgba(236,238,237,.9); display: grid; place-items: center; padding: 20px; animation: pane-in .2s ease; }
   #pic .card { display: grid; gap: 14px; justify-items: stretch; max-height: 100%; width: min(440px, 100%, (100dvh - 130px) * .8); }
   #pic img { display: block; width: 100%; height: auto; margin: 0 auto; border: 1px solid var(--line); border-radius: 2px; box-shadow: 0 18px 50px rgba(26,17,217,.14); }
+  a.btn { text-decoration: none; color: inherit; }
+  #pub { position: fixed; inset: 0; z-index: 10; background: rgba(236,238,237,.9); display: grid; place-items: center; padding: 20px; animation: pane-in .2s ease; }
+  #pub .card { display: grid; gap: 12px; max-height: 100%; width: min(380px, 100%, (100dvh - 250px) * .8); }
+  #pub img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 2px; box-shadow: 0 18px 50px rgba(26,17,217,.14); }
+  #pub input { width: 100%; padding: 9px 11px; background: transparent; border: 1px solid var(--line); border-radius: 2px; outline: none; color: inherit; font: inherit; } #pub input:focus { border-color: var(--ink); }
+  #pub .acts { display: flex; gap: 8px; } #pub .acts .primary { flex: 1; }
   #pic .acts { display: flex; gap: 8px; } #pic .acts .btn { padding-left: 10px; padding-right: 10px; } #pic .acts .primary { flex: 1; }
   #views { overflow-x: auto; scrollbar-width: none; } #views::-webkit-scrollbar { display: none; }
   #views button { flex: 0 0 auto; letter-spacing: .04em; }
@@ -324,6 +330,8 @@
       <button id="undo" class="ib" title="元に戻す (Ctrl+Z)" aria-label="元に戻す" disabled><svg class="i"><use href="#i-undo"/></svg></button>
       <button id="redo" class="ib" title="やり直す (Ctrl+Shift+Z)" aria-label="やり直す" disabled><svg class="i"><use href="#i-redo"/></svg></button>
       <i class="sep"></i>
+      <a id="site-home" class="btn" href="/" title="みんなの作品" hidden><svg class="i"><use href="#i-people"/></svg><span>ギャラリー</span></a>
+      <button id="publish" class="btn primary" title="この作品を公開する" hidden><svg class="i"><use href="#i-heart"/></svg><span>公開</span></button>
       <button id="share-top" class="btn" title="共有コードをコピー"><svg class="i"><use href="#i-copy"/></svg><span>共有</span></button>
       <button id="go-export" class="btn primary" title="3Dプリント用に書き出す"><svg class="i"><use href="#i-export"/></svg><span>書き出す</span></button>
     </div>
@@ -436,6 +444,17 @@
       </section>
     </div>
   </aside>
+</div>
+<div id="pub" role="dialog" aria-modal="true" aria-label="作品を公開" hidden>
+  <div class="card">
+    <img id="pub-img" alt="公開する画像">
+    <input type="text" id="pub-title" placeholder="作品名(40字まで)" maxlength="40" autocomplete="off">
+    <div class="hint">今の体と、今の角度の画像を公開します。誰でも見られます。実在の人物の名前は付けないでください。</div>
+    <div class="acts">
+      <button id="pub-go" class="btn primary">公開する</button>
+      <button id="pub-close" class="btn">閉じる</button>
+    </div>
+  </div>
 </div>
 <div id="pic" role="dialog" aria-modal="true" aria-label="共有用の画像" hidden>
   <div class="card">

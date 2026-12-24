@@ -48,3 +48,46 @@ npx wrangler deploy
 
 - 人体メッシュとモーフは [MakeHuman](https://github.com/makehumancommunity/makehuman) のアセット(CC0)。成人(young / old)のモーフだけを取り込んでいる。
 - `src/people.json` は DBpedia Japanese(日本語版Wikipediaの記事データ、CC BY-SA)から取得した公称プロフィール。
+
+
+## 共有プラットフォーム(Cloudflare)
+
+`worker/index.js` がサーバー、`migrations/` が D1 のスキーマ、`src/gallery.html`・`src/work.html`・`src/site.js`・`src/site.css` がギャラリー側の画面。
+
+| パス | 中身 |
+| --- | --- |
+| `/` | みんなの作品(新着・人気) |
+| `/make` | エディタ。ログイン中は「公開」で今の体と画像を投稿 |
+| `/w/<id>` | 作品ページ。いいね、コメント、通報、この体をエディタで開く。リンクを貼るとカード画像が出る |
+| `/u/<Xのユーザー名>` | その人の作品 |
+| `/auth/x/login`, `/auth/x/callback` | Xログイン(OAuth 2.0 + PKCE) |
+| `/api/*` | 作品・いいね・コメント・通報・退会 |
+
+### Xログインの設定
+
+1. X の Developer Console でアプリを作り、OAuth 2.0 を有効にする。種類は「Web App」(Client Secret が出る種類)。
+2. Callback URL に `https://<サイトのドメイン>/auth/x/callback` を登録する(完全一致)。
+3. Cloudflare ダッシュボードの Workers → michelangelo → Settings → Variables and Secrets に、Secret として `X_CLIENT_ID` と `X_CLIENT_SECRET` を入れる。
+4. 管理者にしたい人の X のユーザーID(数字)を、カンマ区切りで `ADMIN_X_IDS` に入れる。管理者はどの作品・コメントも削除でき、`/api/admin/reports` で通報を見られる。
+
+X から受け取るのはユーザーID・ユーザー名・表示名・アイコンURLだけで、アクセストークンは保存しない。
+
+### 守っていること
+
+- セッションは HttpOnly / Secure / SameSite=Lax のクッキー。DB にはそのハッシュだけを置く。
+- データを変えるリクエストは、自サイトからのもの(Origin 一致)だけ受ける。
+- 作品名・コメントは文字として表示する(HTML として解釈しない)。画像は先頭バイトで WebP/JPEG を確かめる。
+- 1人60作品・1日20投稿・1分6コメントまで。別々の5人から通報された作品・コメントは管理者が見るまで非表示。
+- 退会すると、その人の作品・コメント・いいね・セッションをすべて消す。
+
+### 手元で動かす
+
+```bash
+npx wrangler d1 migrations apply michelangelo --local
+```
+
+```bash
+npx wrangler dev
+```
+
+`.dev.vars` に `DEV_LOGIN=1` を置くと、X なしで `/auth/dev?as=<名前>` からログインできる(手元専用。本番には絶対に設定しない)。通しの確認は `node tools/site.js <出力先>`。
