@@ -56,6 +56,7 @@ detail = {
 }
 for d, lst in detail.items():
     names += [f'{d}/{n}' for n in lst]
+names += [f'genitals/penis-{k}-{d}' for k in ['length', 'circ', 'testicles'] for d in ['decr', 'incr']]
 
 # ---- default adult female shape, used only to decide what to crop ----
 fem = V + T('macrodetails/universal-female-young-averagemuscle-averageweight')
@@ -94,7 +95,10 @@ used = sorted(set(i for f in quads for i in f))
 joint_names = ['neck', 'head', 'l-shoulder', 'l-elbow', 'r-shoulder', 'r-elbow', 'l-upper-leg', 'l-knee',
                'r-upper-leg', 'r-knee', 'pelvis', 'spine-1', 'spine-2', 'spine-3']
 jused = [i for n in joint_names for i in jv[n]]
-order = used + jused
+# the male genital piece: a separate open patch whose rim lies on the pubic skin. Appended last, so body indices stay as they were.
+gquads = [f for f, g in zip(F, G) if g == 'helper-genital']
+gused = sorted(set(i for f in gquads for i in f))
+order = used + jused + gused
 remap = {o: i for i, o in enumerate(order)}
 nb = len(used)
 print('torso verts', nb, 'quads', len(quads), 'joint verts', len(jused))
@@ -108,6 +112,7 @@ meta = {'nBody': nb, 'nVerts': len(order), 'nQuads': len(quads)}
 meta['base'] = put(V[order].astype('<f4'))
 meta['quads'] = put(np.array([[remap[i] for i in f] for f in quads], dtype='<u2'))
 meta['flag'] = put(flag[used])
+meta['gen'] = {'first': nb + len(jused), 'n': len(gused), 'nQuads': len(gquads), 'quads': put(np.array([[remap[i] - nb - len(jused) for i in f] for f in gquads], dtype='<u2'))}
 meta['joints'] = {n: [remap[i] for i in jv[n]] for n in joint_names}
 meta['targets'] = {}
 sel = np.array(order)

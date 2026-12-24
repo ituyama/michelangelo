@@ -221,14 +221,14 @@
   const LITE = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600; // phones and tablets get a lighter mesh
   // plaster is the starting material; a share code always names its material, and an old code without one means Carrara (0)
   const MAT_DEFAULT = Math.max(0, MAT_LIST.findIndex((m) => m[0] === '石膏'));
-  const state = { male: 0, wear: 0, wearCol: 0, P: T.defaults(), plinth: true, mat: MAT_DEFAULT, head: 1, fine: LITE ? 2 : 3, natural: true, duo: false, height: T.REF_HEIGHT, meas: null, focus: false, yaw: 0.45, pitch: 0.08, dist: 0, mesh: null, center: [0, 0, 0], radius: 5 };
+  const state = { male: 0, gen: 1, wear: 0, wearCol: 0, P: T.defaults(), plinth: true, mat: MAT_DEFAULT, head: 1, fine: LITE ? 2 : 3, natural: true, duo: false, height: T.REF_HEIGHT, meas: null, focus: false, yaw: 0.45, pitch: 0.08, dist: 0, mesh: null, center: [0, 0, 0], radius: 5 };
   let MODEL = null;
   let builders = null, dirtyGeo = 0, dirtyDraw = true, settleTimer = 0;
   const rig = (v, yaw) => { const c = Math.cos(yaw), s = Math.sin(yaw); return norm([v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c]); };
 
   // The fine mesh is built in a worker when one is available; the page shows the quick preview meanwhile.
   let worker = null, workerReady = false, buildSeq = 0, inFlight = 0, wantFinal = false, fineBuilder = null;
-  const buildOpts = () => ({ plinth: state.plinth, head: state.head, free: !state.natural, wear: state.wear, male: state.male });
+  const buildOpts = () => ({ plinth: state.plinth, head: state.head, free: !state.natural, wear: state.wear, male: state.male, gen: !!state.gen });
   const CLOTH = [[.012, .006, .69], [.018, .018, .024], [.86, .86, .84]]; // ink blue, black, white
   const fine = () => fineBuilder || (fineBuilder = T.createBuilder(MODEL, 2, state.fine));
   function startWorker(meta, buf) {
@@ -447,7 +447,7 @@
     clearTimeout(settleTimer);
     settleTimer = setTimeout(() => { dirtyGeo = 2; syncHash(); }, 140);
   }
-  const code = () => [T.encode(state.P), 'mat=' + state.mat, state.head !== 1 ? 'head=' + state.head : '', state.male ? 'male=1' : '', state.wear ? 'wear=' + state.wear : '', state.wear && state.wearCol ? 'wc=' + state.wearCol : '', state.height !== T.REF_HEIGHT ? 'ht=' + state.height : '', state.natural ? '' : 'nat=0'].filter(Boolean).join('&');
+  const code = () => [T.encode(state.P), 'mat=' + state.mat, state.head !== 1 ? 'head=' + state.head : '', state.male ? 'male=1' : '', state.male && !state.gen ? 'gen=0' : '', state.wear ? 'wear=' + state.wear : '', state.wear && state.wearCol ? 'wc=' + state.wearCol : '', state.height !== T.REF_HEIGHT ? 'ht=' + state.height : '', state.natural ? '' : 'nat=0'].filter(Boolean).join('&');
   function applyCode(str) {
     const m = /(?:^|&)mat=(\d+)/.exec(str || ''), i = m ? +m[1] : 0;
     state.mat = MAT_DEFAULT; $('#mat').value = state.mat; // plaster only: a material named in an older code is ignored
@@ -455,6 +455,7 @@
     state.natural = !/(?:^|&)nat=0/.test(str || ''); $('#natural').checked = state.natural;
     const hm = /(?:^|&)head=([0-3])/.exec(str || ''); state.head = hm ? +hm[1] : 1; $('#head').value = state.head;
     const wm = /(?:^|&)wear=([0-2])/.exec(str || ''), wc = /(?:^|&)wc=([0-2])/.exec(str || ''); state.wear = wm ? +wm[1] : 0; state.wearCol = wc ? +wc[1] : 0; $('#wear').value = state.wear; $('#wearcol').value = state.wearCol;
+    state.gen = /(?:^|&)gen=0/.test(str || '') ? 0 : 1; $('#gen').value = state.gen;
     useSex(/(?:^|&)male=1/.test(str || '') ? 1 : 0);
     setParams(T.decode(str));
   }
@@ -630,6 +631,7 @@
     $('#head').onchange = (e) => { state.head = +e.target.value; dirtyGeo = 2; syncHash(); };
     $('#wear').onchange = (e) => { state.wear = +e.target.value; previewKey = ''; dirtyGeo = 2; syncHash(); };
     $('#wear').value = state.wear; $('#wearcol').value = state.wearCol;
+    $('#gen').value = state.gen; $('#gen').onchange = (e) => { state.gen = +e.target.value; previewKey = ''; dirtyGeo = 2; syncHash(); };
     $('#wearcol').onchange = (e) => { state.wearCol = +e.target.value; dirtyDraw = true; syncHash(); };
     $('#plinth').onchange = (e) => { state.plinth = e.target.checked; dirtyGeo = 2; };
     const sel = $('#mat'); let mi = 0;
@@ -816,7 +818,7 @@ ${talk.length ? '\nこれまでの指示と結果:\n' + talk.slice(-6).map((t, i
     if (who === 'me') m.textContent = text; else { const d = document.createElement('div'); d.className = 'say'; d.textContent = text; m.appendChild(d); }
     log.appendChild(m); log.scrollTop = log.scrollHeight; return m;
   }
-  const snap = () => ({ P: Object.assign({}, state.P), mat: state.mat, head: state.head, plinth: state.plinth, wear: state.wear, wearCol: state.wearCol, male: state.male });
+  const snap = () => ({ P: Object.assign({}, state.P), mat: state.mat, head: state.head, plinth: state.plinth, wear: state.wear, wearCol: state.wearCol, male: state.male, gen: state.gen });
   function changes(a, b) { // short labels for what an answer changed
     const out = [];
     if (a.mat !== b.mat) out.push('素材 ' + MAT_LIST[b.mat][0]);

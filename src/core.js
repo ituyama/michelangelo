@@ -129,6 +129,11 @@
       { key: 'mApple', label: 'りんご', kind: 'uni', def: 0, t: 'bodyshapes-elvs-man-apple' },
       { key: 'mColumn', label: 'スリム', kind: 'uni', def: 0, t: 'bodyshapes-elvs-man-lean-column' },
     ] },
+    { title: '男性器', items: [
+      { key: 'penisLength', label: '長さ', kind: 'bi', t: 'penis-length' },
+      { key: 'penisCirc', label: '太さ', kind: 'bi', t: 'penis-circ' },
+      { key: 'testicles', label: '陰嚢', kind: 'bi', t: 'penis-testicles', lo: '小さい', hi: '大きい' },
+    ] },
     { title: '切り口', items: [
       { key: 'cutNeck', label: '首', kind: 'cut', def: 0.4, min: 0.15, max: 0.5, lo: '短い', hi: '長い' },
       { key: 'cutArm', label: '腕', kind: 'cut', def: 0.42, min: 0.36, max: 0.8, lo: '短い', hi: '長い' },
@@ -143,7 +148,7 @@
   const defaults = () => Object.fromEntries(PARAMS.map((p) => [p.key, p.def]));
   // Sliders that only mean something on the female body: breast volume and form, and the female figure types.
   const FEMALE_KEYS = PARAMS.filter((p) => /^(cup|firmness|breast[A-Z]|underbust$|s[A-Z])/.test(p.key)).map((p) => p.key);
-  const MALE_KEYS = PARAMS.filter((p) => /^(m[A-Z]|pecLine$)/.test(p.key)).map((p) => p.key);
+  const MALE_KEYS = PARAMS.filter((p) => /^(m[A-Z]|pecLine$|penis|testicles$)/.test(p.key)).map((p) => p.key);
   const femaleOver = () => Object.fromEntries(MALE_KEYS.map((k) => [k, 0]));
   const maleOver = () => Object.assign(Object.fromEntries(FEMALE_KEYS.map((k) => [k, 0])), { firmness: 1, male: 1 });
 
@@ -156,6 +161,7 @@
       flag: new Uint8Array(buf, meta.flag, meta.nBody),
       targets: {},
     };
+    if (meta.gen) m.gen = { first: meta.gen.first, n: meta.gen.n, quads: new Uint32Array(new Uint16Array(buf, meta.gen.quads, meta.gen.nQuads * 4)) };
     for (const [name, t] of Object.entries(meta.targets)) {
       m.targets[name] = { idx: new Uint16Array(buf, t.idx, t.n), d: new Int16Array(buf, t.d, t.n * 3), scale: t.scale };
     }
@@ -671,6 +677,36 @@
   // ---------------------------------------------------------------- pipeline
   function createBuilder(model, levels, fine) {
     levels = levels || 2;
+    // the male genital piece: its own small mesh, subdivided on its own and set into the body at the pubis
+    const GEN = (() => {
+      const g = model.gen; if (!g) return null;
+      const chain = []; let gq = g.quads, gn = g.n; for (let l = 0; l < Math.min(3, levels + 1); l++) { const sd = buildSubdiv(gq, gn); chain.push(sd); gq = sd.quads; gn = sd.nOut; }
+      const cnt = new Map(), key = (a, b) => a < b ? a * 4096 + b : b * 4096 + a, rim0 = new Set();
+      for (let i = 0; i < g.quads.length; i += 4) for (let k = 0; k < 4; k++) { const e = key(g.quads[i + k], g.quads[i + (k + 1) % 4]); cnt.set(e, (cnt.get(e) || 0) + 1); }
+      for (const [e, c] of cnt) if (c === 1) { rim0.add(Math.floor(e / 4096)); rim0.add(e % 4096); }
+      const fc = new Map(), fk = (a, b) => a < b ? a * gn + b : b * gn + a, rimE = []; // rim edges of the fine mesh, in face order
+      for (let i = 0; i < gq.length; i += 4) for (let k = 0; k < 4; k++) { const e = fk(gq[i + k], gq[i + (k + 1) % 4]); fc.set(e, (fc.get(e) || 0) + 1); }
+      for (let i = 0; i < gq.length; i += 4) for (let k = 0; k < 4; k++) { const a = gq[i + k], b = gq[i + (k + 1) % 4]; if (fc.get(fk(a, b)) === 1) rimE.push(a, b); }
+      return { first: g.first, n: g.n, chain, quads: gq, nOut: gn, rim0: [...rim0], rimE, bufs: chain.map((sd) => new Float32Array(sd.nOut * 3)) };
+    })();
+    function addGenital(mesh, coarse, pose) {
+      const G = GEN, src = new Float32Array(G.n * 3), gc = [0, 0, 0], rc = [0, 0, 0];
+      for (let i = 0; i < G.n; i++) { let p = [coarse[(G.first + i) * 3], coarse[(G.first + i) * 3 + 1], coarse[(G.first + i) * 3 + 2]]; if (pose) p = pose.vert(p, 0); for (let k = 0; k < 3; k++) { src[i * 3 + k] = p[k]; gc[k] += p[k] / G.n; } }
+      for (const v of G.rim0) for (let k = 0; k < 3; k++) rc[k] += src[v * 3 + k] / G.rim0.length;
+      let inw = [rc[0] - gc[0], rc[1] - gc[1], rc[2] - gc[2]]; const il = Math.hypot(inw[0], inw[1], inw[2]) || 1; inw = inw.map((x) => x / il);
+      for (const v of G.rim0) for (let k = 0; k < 3; k++) src[v * 3 + k] += inw[k] * 0.07; // the root sits under the skin, so no seam shows
+      let cur = src; G.chain.forEach((sd, k) => { cur = sd.compute(cur, G.bufs[k]); });
+      const nV = G.nOut, tr = [];
+      for (let i = 0; i < G.quads.length; i += 4) { const a = G.quads[i], b = G.quads[i + 1], c = G.quads[i + 2], d = G.quads[i + 3]; tr.push(a, b, c, a, c, d); }
+      const pos = Array.from(cur.subarray(0, nV * 3)); pos.push(rc[0] + inw[0] * 0.3, rc[1] + inw[1] * 0.3, rc[2] + inw[2] * 0.3); // closed at the back, inside the body
+      for (let i = 0; i < G.rimE.length; i += 2) tr.push(G.rimE[i + 1], G.rimE[i], nV);
+      let nr = smoothNormals(Float32Array.from(pos), tr, nV + 1), out = 0;
+      for (let i = 0; i < nV; i++) out += nr[i * 3] * (pos[i * 3] - gc[0]) + nr[i * 3 + 1] * (pos[i * 3 + 1] - gc[1]) + nr[i * 3 + 2] * (pos[i * 3 + 2] - gc[2]);
+      if (out < 0) { for (let i = 0; i < tr.length; i += 3) { const t = tr[i + 1]; tr[i + 1] = tr[i + 2]; tr[i + 2] = t; } nr = nr.map((x) => -x); }
+      const off = mesh.pos.length / 3;
+      for (let i = 0; i < pos.length; i++) { mesh.pos.push(pos[i]); mesh.nrm.push(nr[i]); }
+      for (let i = 0; i < tr.length; i += 3) { mesh.tris.push(tr[i] + off, tr[i + 1] + off, tr[i + 2] + off); mesh.mask.push(0); }
+    }
     const subs = []; let q = model.quads, n = model.nBody;
     let f1 = Float32Array.from(model.flag, (x) => x & 1), f2 = Float32Array.from(model.flag, (x) => (x >> 1) & 1);
     for (let l = 0; l < levels; l++) {
@@ -1267,6 +1303,7 @@
       opts = opts || {};
       if (!opts.free) P = natural(P);
       P = Object.assign({}, P, opts.male ? maleOver() : femaleOver());
+      if (P.penisLength > 0) P.penisLength *= 0.22; // the source shape's full range runs far past life size
       const wantDetail = !opts._ref && DETAILS.some((d) => P[d.key] > 0);
       if (!REF && !opts._ref && (P.veins > 0 || wantDetail || opts.wear)) REF = build(Object.assign(defaults(), Object.fromEntries(DETAILS.map((d) => [d.key, 0]))), { _ref: true, free: true });
       if (!veinIdx && !opts._ref && P.veins > 0) veinIdx = makeVeins(REF.ref);
@@ -1451,6 +1488,7 @@
       }
       planes.push({ p: [0, ty, 0], n: [0, -1, 0] });
       for (const pl of planes) clipPlane(mesh, pl);
+      if (GEN && opts.male && opts.gen !== false && !opts.wear) addGenital(mesh, coarse, pose);
       let veil = null;
       if (opts.head === 1) { // the cloth needs to know what it falls on
         const frame = headFrame(nk, hd);
